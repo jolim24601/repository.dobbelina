@@ -144,23 +144,60 @@ def _parse_cards(listhtml):
             desc = ', '.join(utils.cleantext(c) for c in cats) if cats else name
             results.append((name, vid_url, img, desc))
     else:
-        # Curated static pages (e.g. All Time Most Viewed / Editors Picks)
-        content_m = re.search(r'<div[^>]+class="[^"]*entry-content[^"]*"[^>]*>(.*?)</div>\s*(?:<footer|<!--)', listhtml, re.DOTALL | re.IGNORECASE)
-        scope = content_m.group(1) if content_m else listhtml
+        # Curated static pages (e.g. Editors Picks / All Time Most Viewed)
+        scope = _extract_entry_content(listhtml)
+        excluded_paths = ('/editors-picks', '/all-time-most-viewed', '/membership-levels', '/my-account', '/shop', '/category/', '/tag/', '?s=')
+
+        def _extract_first_img(chunk):
+            for pat in (
+                r'data-orig-file=["\']([^"\']+)["\']',
+                r'data-large-file=["\']([^"\']+)["\']',
+                r'data-lazy-src=["\']([^"\']+)["\']',
+                r'data-src=["\']([^"\']+)["\']',
+                r'<img[^>]+src=["\']([^"\']+)["\']',
+            ):
+                im = re.search(pat, chunk, re.IGNORECASE)
+                if im:
+                    cand = _normalize_url(im.group(1))
+                    if cand and not cand.lower().startswith('data:'):
+                        return cand
+            return ''
+
+        # 1. Heading + following slideshow/figure sections (Editors Picks layout)
+        sections = re.split(r'(?=<h[23]\b)', scope, flags=re.IGNORECASE)
+        for sec in sections:
+            hm = re.search(
+                r'^<h[23][^>]*>.*?<a[^>]+href=["\'](https?://(?:www\.)?blackedjav\.com/[^"\']+)["\'][^>]*>(.*?)</a>.*?</h[23]>',
+                sec,
+                re.DOTALL | re.IGNORECASE,
+            )
+            if not hm:
+                continue
+            vid_url = _normalize_url(hm.group(1))
+            if not vid_url or vid_url in seen or any(ex in vid_url.lower() for ex in excluded_paths):
+                continue
+            text = utils.cleantext(re.sub(r'<[^>]+>', '', hm.group(2)).strip())
+            if not text:
+                text = vid_url.rstrip('/').rsplit('/', 1)[-1].upper()
+            after_heading = sec[hm.end():]
+            img = _extract_first_img(after_heading)
+            seen.add(vid_url)
+            results.append((text, vid_url, img, text))
+
+        # 2. Fallback: inline date-based post links (e.g. All Time Most Viewed list/grid)
         for m in re.finditer(
-            r'<a[^>]+href="(https?://(?:www\.)?blackedjav\.com/index\.php/\d{4}/\d{2}/\d{2}/[^"]+)"[^>]*>(.*?)</a>',
+            r'<a[^>]+href=["\'](https?://(?:www\.)?blackedjav\.com/index\.php/\d{4}/\d{2}/\d{2}/[^"\']+)["\'][^>]*>(.*?)</a>',
             scope,
             re.DOTALL | re.IGNORECASE,
         ):
             vid_url = _normalize_url(m.group(1))
             inner = m.group(2)
-            if vid_url in seen:
+            if not vid_url or vid_url in seen:
                 continue
-            img_m = re.search(r'data-orig-file="([^"]+)"', inner, re.IGNORECASE) or re.search(r'<img[^>]+src="([^"]+)"', inner, re.IGNORECASE)
-            img = _normalize_url(img_m.group(1)) if img_m else ''
+            img = _extract_first_img(inner)
             text = utils.cleantext(re.sub(r'<[^>]+>', '', inner).strip())
             if not text:
-                alt_m = re.search(r'(?:title|alt)="([^"]+)"', inner, re.IGNORECASE)
+                alt_m = re.search(r'(?:title|alt)=["\']([^"\']+)["\']', inner, re.IGNORECASE)
                 text = utils.cleantext(alt_m.group(1)) if alt_m else vid_url.rstrip('/').rsplit('/', 1)[-1].upper()
             seen.add(vid_url)
             results.append((text, vid_url, img, text))
@@ -425,17 +462,29 @@ def Main():
 
 @site.register()
 def List(url):
+    listhtml = ''
     try:
         listhtml = utils.getHtml(url, site.url)
-    except Exception:
+    except Exception as exc:
+        utils.kodilog('BlackedJAV List getHtml error ({0}): {1}'.format(url, exc))
+
+    cards = _parse_cards(listhtml) if listhtml else []
+
+    # Fallback to uncached _getHtml if cache returned empty/truncated HTML (e.g. large 700KB+ Editors Picks page)
+    if not cards:
+        try:
+            fresh_html = utils._getHtml(url, site.url)
+            if fresh_html:
+                listhtml = fresh_html
+                cards = _parse_cards(listhtml)
+        except Exception as exc:
+            utils.kodilog('BlackedJAV List _getHtml fallback error ({0}): {1}'.format(url, exc))
+
+    if not cards:
+        utils.kodilog('BlackedJAV List found 0 cards for {0} (html_len={1})'.format(url, len(listhtml or '')))
         utils.eod()
         return
 
-    if not listhtml:
-        utils.eod()
-        return
-
-    cards = _parse_cards(listhtml)
     for name, vid_url, img, desc in cards:
         contextmenu = []
         lookup_url = utils.addon_sys + '?mode=blackedjav.Lookupinfo&url=' + urllib_parse.quote_plus(vid_url)

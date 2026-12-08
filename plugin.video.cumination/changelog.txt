@@ -1,3 +1,6 @@
+[B]Version 1.1.230[/B]
+- BlackedJAV: Fixed Editors Picks / curated pages parsing (stopped truncating on HTML comments, extracts cover thumbnails from following Jetpack slideshows, and falls back to uncached _getHtml when large pages miss cache)
+
 [B]Version 1.1.229[/B]
 - BlackedJAV: Always prefer the linked decensored/uncensored membership page when present (even on posts that also embed censored front-page MD/DS streams), falling back to front-page embeds if not logged in or unavailable
 - BlackedJAV: Filtered out RedGIFs preview iframes and added mxdrop.click to MixDrop mirrors
