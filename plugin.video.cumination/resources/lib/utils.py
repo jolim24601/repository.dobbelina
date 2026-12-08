@@ -94,8 +94,23 @@ def clear_cache():
     xbmcgui.Dialog().notification('Cumination', msg, cuminationicon, 3000, False)
 
 
+class _SilentProgress(object):
+    def create(self, *args, **kwargs):
+        pass
+
+    def update(self, *args, **kwargs):
+        pass
+
+    def iscanceled(self):
+        return False
+
+    def close(self):
+        pass
+
+
 @url_dispatcher.register()
 def playQueueOffset(offset=1):
+    global progress
     from resources.lib import basics as _basics
     from resources.lib import play_queue as _play_queue
     from resources.lib import site_loader as _site_loader
@@ -110,7 +125,7 @@ def playQueueOffset(offset=1):
     direction_label = 'Next' if step > 0 else 'Previous'
     clean_title = _play_queue.strip_kodi_tags(item.get('name', ''))
     notify(
-        '{} ({}/{})'.format(direction_label, new_idx + 1, total),
+        'Loading {} ({}/{})'.format(direction_label, new_idx + 1, total),
         clean_title,
         duration=2500,
     )
@@ -118,9 +133,10 @@ def playQueueOffset(offset=1):
     win = xbmcgui.Window(10000)
     win.setProperty('cumination.skipping', 'true')
     win.setProperty('cumination.playing', 'true')
+    orig_progress = progress
+    _basics.silent_skip = True
+    progress = _SilentProgress()
     try:
-        if xbmc.Player().isPlaying():
-            xbmc.Player().stop()
         mode = item['mode']
         _basics.current_play_context = {
             'url': item['url'],
@@ -136,6 +152,8 @@ def playQueueOffset(offset=1):
         kodilog('playQueueOffset error: {}'.format(exc))
         notify('Skip failed', clean_title)
     finally:
+        progress = orig_progress
+        _basics.silent_skip = False
         win.clearProperty('cumination.skipping')
 
 
@@ -1811,8 +1829,12 @@ class VideoPlayer():
         self.direct_regex = direct_regex
         self.name = name
         self.download = download
-        self.progress = progress
-        self.progress.create(i18n('plyng_vid'), "[CR]{0}[CR]".format(i18n('srch_vid')))
+        from resources.lib import basics as _basics
+        if getattr(_basics, 'silent_skip', False):
+            self.progress = _SilentProgress()
+        else:
+            self.progress = progress
+            self.progress.create(i18n('plyng_vid'), "[CR]{0}[CR]".format(i18n('srch_vid')))
         self.bypass_string = addon.getSetting('filter_hosters') or None
         self.IA_check = IA_check
 

@@ -1,3 +1,6 @@
+[B]Version 1.1.219[/B]
+- Playback: Keep current fullscreen video playing while double-tap Next/Previous resolves silently in the background (no drop to menu, no blocking "Playing video" modal)
+
 [B]Version 1.1.218[/B]
 - Playback: Added double-press Up/Down on D-pad during fullscreen video to skip to Next/Previous video in the current list
 - Added lightweight service.py listener + auto-managed keymap (toggleable & direction-swappable in Settings -> General)
