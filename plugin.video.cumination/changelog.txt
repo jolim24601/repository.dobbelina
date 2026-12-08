@@ -1,3 +1,8 @@
+[B]Version 1.1.214[/B]
+- Playback/Seeking: Fixed inputstream.adaptive bug that passed HTTP headers as URL stream_params on HLS streams
+- Playback/Seeking: Set explicit MIME types and disabled redundant HEAD content lookups on direct video streams
+- Playback/Seeking: Enabled InputStream Adaptive for m3u8 streams by default
+
 [B]Version 1.1.213[/B]
 - Performance: Lazy-load site modules via cached site_index.json instead of importing all 172 sites on every click
 - Performance: Removed blocking HTTP meta-description fetches from addDir()

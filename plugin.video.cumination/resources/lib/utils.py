@@ -687,8 +687,12 @@ def playvid(videourl, name, download=None, subtitle=None, IA_check='check'):
         else:
             listitem.setInfo('video', {'Title': name, 'Genre': 'Porn', 'plot': subject, 'plotoutline': subject})
 
+        used_ia = False
         if IA_check != 'skip':
-            videourl, listitem = inputstream_check(videourl, listitem, IA_check)
+            videourl, listitem, used_ia = inputstream_check(videourl, listitem, IA_check)
+
+        if not used_ia:
+            _set_direct_mime_type(videourl, listitem)
 
         if subtitle:
             if isinstance(subtitle, list):
@@ -704,6 +708,22 @@ def playvid(videourl, name, download=None, subtitle=None, IA_check='check'):
             xbmcplugin.setResolvedUrl(addon_handle, True, listitem)
 
 
+def _set_direct_mime_type(url, listitem):
+    base_url = url.split('|', 1)[0].split('?', 1)[0].lower()
+    mime_map = (
+        (('.mp4', '.m4v'), 'video/mp4'),
+        (('.webm',), 'video/webm'),
+        (('.m3u8',), 'application/x-mpegURL'),
+        (('.mkv',), 'video/x-matroska'),
+        (('.flv',), 'video/x-flv'),
+    )
+    for exts, mime in mime_map:
+        if base_url.endswith(exts):
+            listitem.setMimeType(mime)
+            listitem.setContentLookup(False)
+            return
+
+
 def inputstream_check(url, listitem, IA_check):
     supported_endings = [[".hls", 'application/vnd.apple.mpegstream_url'],
                          [".mpd", 'application/dash+xml'],
@@ -712,9 +732,11 @@ def inputstream_check(url, listitem, IA_check):
     m3u8_use_ia = True if IA_check == 'IA' or addon.getSetting("m3u8_use_ia") == "true" else False
     if m3u8_use_ia:
         supported_endings.append([".m3u8", 'application/x-mpegURL'])
+    base_url = url.split('|', 1)[0].lower()
     adaptive_type = None
+    mime_type = None
     for ending in supported_endings:
-        if ending[0] in url:
+        if ending[0] in base_url:
             if ending[0] == ".m3u8":
                 adaptive_type = "hls"
             else:
@@ -725,26 +747,26 @@ def inputstream_check(url, listitem, IA_check):
         from inputstreamhelper import Helper
         is_helper = Helper(adaptive_type)
         if not is_helper.check_inputstream():
-            return url, listitem
+            return url, listitem, False
 
         IA = 'inputstream' if six.PY3 else 'inputstreamaddon'
         listitem.setProperty(IA, 'inputstream.adaptive')
 
         if '|' in url:
-            url, strhdr = url.split('|')
+            url, strhdr = url.split('|', 1)
             listitem.setProperty('inputstream.adaptive.stream_headers', strhdr)
             if KODIVER > 21.8:
                 listitem.setProperty('inputstream.adaptive.common_headers', strhdr)
             elif KODIVER > 19.8:
                 listitem.setProperty('inputstream.adaptive.manifest_headers', strhdr)
-                listitem.setProperty('inputstream.adaptive.stream_params', strhdr)
 
         if KODIVER < 20.8:
             listitem.setProperty('inputstream.adaptive.manifest_type', adaptive_type)
         listitem.setMimeType(mime_type)
         listitem.setContentLookup(False)
+        return url, listitem, True
 
-    return url, listitem
+    return url, listitem, False
 
 
 @url_dispatcher.register()
