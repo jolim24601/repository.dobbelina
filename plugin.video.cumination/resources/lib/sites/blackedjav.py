@@ -73,6 +73,41 @@ def _is_auth_cookie_name(name):
     return not any(low.startswith(p) for p in IGNORED_SESSION_COOKIE_PREFIXES)
 
 
+def _cookie_debug_summary():
+    """Return non-sensitive summary of BlackedJAV cookies in utils.cj for kodi.log."""
+    now = time.time()
+    parts = []
+    try:
+        for c in utils.cj:
+            if 'blackedjav' not in (c.domain or '').lower():
+                continue
+            ttl = int(c.expires - now) if c.expires else None
+            parts.append('{0}@{1}{2}(ttl={3},len={4},d={5})'.format(
+                c.name, c.domain, c.path or '/', ttl, len(c.value or ''), int(bool(c.discard))
+            ))
+    except Exception as exc:
+        return 'err:{0}'.format(exc)
+    return ', '.join(sorted(parts))
+
+
+def _dedupe_blackedjav_cookies():
+    """Remove stale dot-domain duplicate cookies when a host-only blackedjav.com cookie with the same name exists."""
+    try:
+        host_names = set()
+        for c in utils.cj:
+            if (c.domain or '').lower() == 'blackedjav.com':
+                host_names.add((c.path or '/', c.name))
+        to_clear = []
+        for c in utils.cj:
+            if (c.domain or '').lower() == '.blackedjav.com' and ((c.path or '/', c.name) in host_names):
+                to_clear.append((c.domain, c.path, c.name))
+        for dom, path, name in to_clear:
+            utils.cj.clear(dom, path, name)
+        return len(to_clear)
+    except Exception:
+        return 0
+
+
 def _has_wp_login_cookie():
     now = time.time()
     try:
@@ -744,7 +779,9 @@ def BJLogin(logged=True):
                 utils.cache.cacheDelete('%get%')
             except Exception:
                 pass
-            utils.kodilog('BlackedJAV: login ok, wp_cookie={0}, saved_session={1}'.format(_has_wp_login_cookie(), saved_cnt))
+            utils.kodilog('BlackedJAV: login ok, wp_cookie={0}, saved_session={1}, cookies=[{2}]'.format(
+                _has_wp_login_cookie(), saved_cnt, _cookie_debug_summary()
+            ))
             utils.notify('BlackedJAV', 'Logged in as {0}'.format(bjuser))
         else:
             utils.kodilog('BlackedJAV: login rejected, error_in_resp={0}'.format('woocommerce-error' in (response or '')))
@@ -801,10 +838,13 @@ def Playvid(url, name, download=None):
     has_front_streams = bool(front_direct or front_iframes or front_mega)
 
     if member_url and (has_creds or _is_logged_in() or not has_front_streams):
+        deduped = _dedupe_blackedjav_cookies()
         restored = _restore_session_cookies()
         if _has_wp_login_cookie() and not os.path.isfile(_session_path()):
             _save_session_cookies()
-        utils.kodilog('BlackedJAV: fetching member_url (restored={0}, wp_cookie={1})'.format(restored, _has_wp_login_cookie()))
+        utils.kodilog('BlackedJAV: fetching {0} (restored={1}, deduped={2}, wp_cookie={3}, cookies=[{4}])'.format(
+            member_url, restored, deduped, _has_wp_login_cookie(), _cookie_debug_summary()
+        ))
 
         vp.progress.update(40, '[CR]Loading membership page[CR]')
         try:
@@ -832,8 +872,9 @@ def Playvid(url, name, download=None):
 
         # Only perform a full WooCommerce login if the session cookie is missing or expired server-side
         if not m_direct and not m_iframes and not m_mega and has_creds:
-            utils.kodilog('BlackedJAV: no sources on member page (wp_cookie={0}, len={1}), refreshing login'.format(
-                _has_wp_login_cookie(), len(member_html)
+            ec_preview = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', _extract_entry_content(member_html or ''))).strip()[:160]
+            utils.kodilog('BlackedJAV: no sources on member page (wp_cookie={0}, len={1}, ec="{2}"), refreshing login'.format(
+                _has_wp_login_cookie(), len(member_html), ec_preview
             ))
             vp.progress.update(50, '[CR]Refreshing BlackedJAV login[CR]')
             BJLogin(logged=False)
@@ -844,6 +885,9 @@ def Playvid(url, name, download=None):
                 member_html = ''
             m_direct, m_iframes = _extract_stream_sources(member_html)
             m_mega = _extract_mega_urls(member_html)
+            utils.kodilog('BlackedJAV: post-login fetch len={0} direct={1} iframes={2} mega={3}'.format(
+                len(member_html), len(m_direct), len(m_iframes), len(m_mega)
+            ))
 
         if m_direct or m_iframes or m_mega:
             _save_session_cookies()

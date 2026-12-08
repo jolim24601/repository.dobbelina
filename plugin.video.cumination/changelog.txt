@@ -1,3 +1,7 @@
+[B]Version 1.1.233[/B]
+- Networking: Attach HTTPCookieProcessor(cj) to Cloudflare TLS 1.2/1.1 retry openers in utils.py so cookies are never dropped on TLS fallback
+- BlackedJAV: Deduplicate stale dot-domain cookies and log non-sensitive cookie/entry-content diagnostics when a membership page triggers login refresh
+
 [B]Version 1.1.232[/B]
 - BlackedJAV: Persist all non-analytics session cookies including session_id and email_id (required by BlackedJAV's single-session check), refresh saved cookies on every successful membership fetch, and include Wordfence's wfls-email-verification field on login POST
 

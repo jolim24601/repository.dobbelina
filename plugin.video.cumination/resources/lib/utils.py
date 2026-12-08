@@ -994,6 +994,8 @@ def _getHtml(url, referer='', headers=None, NoCookie=None, data=None, error='ret
                     # Drop to TLS1.2 and try again
                     ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1_2)
                     handle = [urllib_request.HTTPSHandler(context=ctx)]
+                    if not NoCookie and cj is not None:
+                        handle.append(urllib_request.HTTPCookieProcessor(cj))
                     opener = urllib_request.build_opener(*handle)
                     try:
                         response = opener.open(req, timeout=30)
@@ -1010,6 +1012,8 @@ def _getHtml(url, referer='', headers=None, NoCookie=None, data=None, error='ret
                             # Drop to TLS1.1 and try again
                             ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1_1)
                             handle = [urllib_request.HTTPSHandler(context=ctx)]
+                            if not NoCookie and cj is not None:
+                                handle.append(urllib_request.HTTPCookieProcessor(cj))
                             opener = urllib_request.build_opener(*handle)
                             try:
                                 response = opener.open(req, timeout=30)
@@ -1251,6 +1255,8 @@ def _postHtml(url, form_data={}, headers={}, json_data={}, compression=True, NoC
             # Drop to TLS1.2 and try again
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1_2)
             handle = [urllib_request.HTTPSHandler(context=ctx)]
+            if not NoCookie and cj is not None:
+                handle.append(urllib_request.HTTPCookieProcessor(cj))
             opener = urllib_request.build_opener(*handle)
             try:
                 response = opener.open(req, timeout=30)
@@ -1267,6 +1273,8 @@ def _postHtml(url, form_data={}, headers={}, json_data={}, compression=True, NoC
                     # Drop to TLS1.1 and try again
                     ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1_1)
                     handle = [urllib_request.HTTPSHandler(context=ctx)]
+                    if not NoCookie and cj is not None:
+                        handle.append(urllib_request.HTTPCookieProcessor(cj))
                     opener = urllib_request.build_opener(*handle)
                     try:
                         response = opener.open(req, timeout=30)
