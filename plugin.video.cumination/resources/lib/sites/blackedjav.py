@@ -130,6 +130,49 @@ def _extract_login_nonce(login_html):
     return nonce, ref
 
 
+def _extract_membership_url(video_html, current_url=''):
+    """Find a linked membership/members-only video page inside entry-content."""
+    content_m = re.search(
+        r'<div[^>]+class="[^"]*entry-content[^"]*"[^>]*>(.*?)<div[^>]+class="[^"]*sharedaddy',
+        video_html,
+        re.DOTALL | re.IGNORECASE,
+    )
+    if not content_m:
+        content_m = re.search(r'<div[^>]+class="[^"]*entry-content[^"]*"[^>]*>(.*)', video_html, re.DOTALL | re.IGNORECASE)
+    scope = content_m.group(1) if content_m else video_html
+
+    excluded = ('/membership-levels', '/my-account', '/shop', '/category/', '/tag/', '?s=')
+    cur_norm = _normalize_url(current_url).rstrip('/')
+
+    # 1. Explicit "membership page" link (e.g. "Uncensored Version can be found on the membership page here")
+    for m in re.finditer(r'<a[^>]+href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', scope, re.DOTALL | re.IGNORECASE):
+        href = _normalize_url(m.group(1))
+        text = re.sub(r'<[^>]+>', '', m.group(2)).strip().lower()
+        if not href or not href.lower().startswith('https://blackedjav.com/'):
+            continue
+        if any(ex in href.lower() for ex in excluded) or href.rstrip('/') == cur_norm:
+            continue
+        if 'membership' in text or 'member' in text:
+            return href
+
+    # 2. Heading link pointing to an uncensored/decensored/member page on blackedjav.com
+    for hm in re.finditer(r'<h[1-4][^>]*>(.*?)</h[1-4]>', scope, re.DOTALL | re.IGNORECASE):
+        h_inner = hm.group(1)
+        if not any(kw in h_inner.lower() for kw in ('membership', 'uncensored', 'decensored', 'member', 'full version')):
+            continue
+        am = re.search(r'<a[^>]+href=["\']([^"\']+)["\']', h_inner, re.IGNORECASE)
+        if am:
+            href = _normalize_url(am.group(1))
+            if (
+                href.lower().startswith('https://blackedjav.com/')
+                and not any(ex in href.lower() for ex in excluded)
+                and href.rstrip('/') != cur_norm
+            ):
+                return href
+
+    return None
+
+
 def _extract_stream_sources(video_html):
     """Extract embedded stream iframes and direct media URLs from a video post."""
     content_m = re.search(r'<div[^>]+class="[^"]*entry-content[^"]*"[^>]*>(.*?)<div[^>]+class="[^"]*sharedaddy', video_html, re.DOTALL | re.IGNORECASE)
@@ -141,11 +184,16 @@ def _extract_stream_sources(video_html):
     iframe_urls = []
     seen = set()
 
-    for m in re.finditer(r'<source[^>]+src=["\']([^"\']+)["\']', scope, re.IGNORECASE):
-        u = _normalize_url(m.group(1))
-        if u and u not in seen and u.lower().startswith(('http://', 'https://')):
-            seen.add(u)
-            direct_urls.append(u)
+    for pat in (
+        r'<source[^>]+src=["\']([^"\']+)["\']',
+        r'<video[^>]+src=["\']([^"\']+)["\']',
+        r'["\'](https?://[^"\'\s<>]+\.(?:m3u8|mp4)(?:\?[^"\'\s<>]*)?)["\']',
+    ):
+        for m in re.finditer(pat, scope, re.IGNORECASE):
+            u = _normalize_url(m.group(1))
+            if u and u not in seen and u.lower().startswith(('http://', 'https://')):
+                seen.add(u)
+                direct_urls.append(u)
 
     for m in re.finditer(r'<iframe[^>]+src=["\']([^"\']+)["\']', scope, re.IGNORECASE):
         u = _normalize_url(m.group(1))
@@ -300,6 +348,11 @@ def BJLogin(logged=True):
             utils.addon.setSetting('bjlogged', 'true')
             utils.addon.setSetting('bjuser', bjuser)
             utils.addon.setSetting('bjpass', bjpass)
+            try:
+                utils.cache.table_name = 'cumination'
+                utils.cache.cacheDelete('%get%')
+            except Exception:
+                pass
             utils.notify('BlackedJAV', 'Logged in as {0}'.format(bjuser))
         else:
             utils.notify('BlackedJAV Login Failed', 'Please check your username or password')
@@ -341,18 +394,48 @@ def Playvid(url, name, download=None):
         vp.progress.close()
         return
 
-    # If session expired on a members-only post and credentials are saved, try refreshing login once
-    if _is_logged_in() and 'woocommerce-form-login' in videohtml and utils.addon.getSetting('bjuser') and utils.addon.getSetting('bjpass'):
-        BJLogin(logged=False)
-        try:
-            videohtml = utils._getHtml(url, site.url)
-        except Exception:
-            pass
-
+    page_url = url
     direct_urls, iframe_urls = _extract_stream_sources(videohtml)
+
+    # Premium/uncensored posts link to a separate membership page containing the player
+    if not direct_urls and not iframe_urls:
+        member_url = _extract_membership_url(videohtml, url)
+        if member_url:
+            vp.progress.update(45, '[CR]Loading membership page[CR]')
+            page_url = member_url
+            try:
+                videohtml = utils._getHtml(member_url, url)
+            except Exception:
+                videohtml = ''
+
+            # If session expired and credentials are stored, refresh login once and retry
+            needs_login = (
+                'woocommerce-form-login' in videohtml
+                or 'pmpro_content_message' in videohtml
+                or 'this content is for' in videohtml.lower()
+                or 'please log in' in videohtml.lower()
+            )
+            if needs_login and _is_logged_in() and utils.addon.getSetting('bjuser') and utils.addon.getSetting('bjpass'):
+                BJLogin(logged=False)
+                try:
+                    videohtml = utils._getHtml(member_url, url)
+                except Exception:
+                    videohtml = ''
+
+            direct_urls, iframe_urls = _extract_stream_sources(videohtml)
+
+            if not direct_urls and not iframe_urls and (
+                'woocommerce-form-login' in videohtml
+                or 'pmpro_content_message' in videohtml
+                or 'membership' in videohtml.lower()
+            ):
+                vp.progress.close()
+                utils.notify('BlackedJAV', 'Membership login required — use Login in BlackedJAV menu')
+                return
+
     if direct_urls:
         vp.progress.update(75, '[CR]Playing direct link[CR]')
-        vp.play_from_direct_link(direct_urls[0] + '|Referer=' + url + '&User-Agent=' + utils.USER_AGENT)
+        vp.play_from_direct_link(direct_urls[0] + '|Referer=' + page_url + '&User-Agent=' + utils.USER_AGENT)
     elif iframe_urls:
         vp.progress.update(75, '[CR]Resolving embedded stream[CR]')
         vp.play_from_link_list(iframe_urls)
