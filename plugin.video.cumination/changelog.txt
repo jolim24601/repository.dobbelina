@@ -1,3 +1,6 @@
+[B]Version 1.1.231[/B]
+- BlackedJAV: Persist WordPress auth cookies in a dedicated atomic session file (blackedjav_session.json), auto-restore before fetching membership pages, and retry direct GET with restored cookies before falling back to a WooCommerce login POST (stops re-logging in on every video click)
+
 [B]Version 1.1.230[/B]
 - BlackedJAV: Fixed Editors Picks / curated pages parsing (stopped truncating on HTML comments, extracts cover thumbnails from following Jetpack slideshows, and falls back to uncached _getHtml when large pages miss cache)
 

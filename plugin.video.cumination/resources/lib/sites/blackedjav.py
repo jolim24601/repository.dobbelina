@@ -17,8 +17,11 @@
 '''
 
 import html as html_module
+import json
+import os
 import re
-from six.moves import urllib_parse, urllib_request
+import time
+from six.moves import http_cookiejar, urllib_parse, urllib_request
 import xbmc
 from resources.lib import jsunpack, mega_proxy, utils
 from resources.lib.adultsite import AdultSite
@@ -32,6 +35,15 @@ site = AdultSite(
 )
 
 LOGIN_URL = site.url + 'index.php/my-account/'
+SESSION_COOKIE_PREFIXES = (
+    'wordpress_logged_in_',
+    'wordpress_sec_',
+    'wordpress_test_cookie',
+    'wfwaf-authcookie-',
+    'pmpro_',
+    'wp_woocommerce_session_',
+    'woocommerce_',
+)
 AD_IFRAME_HOSTS = ('chaturbate.com', 'bongacams.com', 'stripchat.com', 'livejasmin.com', 'exoclick', 'juicyads', 'trafficjunky', 'redgifs.com')
 MIXDROP_HOST_RE = re.compile(r'^https?://(?:www\.)?(?:mxdrop|mixdrop|m1xdrop)\.[^/]+/([ef]/[a-zA-Z0-9]+)', re.IGNORECASE)
 
@@ -52,14 +64,152 @@ def _is_logged_in():
     return utils.addon.getSetting('bjlogged') == 'true'
 
 
+def _session_path():
+    return os.path.join(utils.profileDir, 'blackedjav_session.json')
+
+
+def _is_auth_cookie_name(name):
+    low = (name or '').lower()
+    return any(low.startswith(p) for p in SESSION_COOKIE_PREFIXES)
+
+
 def _has_wp_login_cookie():
+    now = time.time()
     try:
         for c in utils.cj:
             if 'blackedjav' in (c.domain or '').lower() and (c.name or '').startswith('wordpress_logged_in_'):
-                return True
+                if c.expires is None or c.expires > now:
+                    return True
     except Exception:
         pass
     return False
+
+
+def _save_session_cookies():
+    """Persist BlackedJAV WordPress auth cookies atomically so cookies.lwp wipes/reloads never lose login."""
+    saved = []
+    now = time.time()
+    try:
+        for c in utils.cj:
+            if 'blackedjav' not in (c.domain or '').lower():
+                continue
+            if not _is_auth_cookie_name(c.name):
+                continue
+            if c.expires is not None and c.expires <= now:
+                continue
+            saved.append({
+                'name': c.name,
+                'value': c.value,
+                'domain': c.domain or 'blackedjav.com',
+                'path': c.path or '/',
+                'secure': bool(c.secure),
+                'expires': int(c.expires) if c.expires else int(now + 14 * 86400),
+                'httpOnly': bool((getattr(c, '_rest', None) or {}).get('HttpOnly', True)),
+            })
+    except Exception:
+        return 0
+
+    if not any(item['name'].startswith('wordpress_logged_in_') for item in saved):
+        return 0
+
+    path = _session_path()
+    tmp = path + '.tmp'
+    try:
+        parent = os.path.dirname(path)
+        if parent and not os.path.isdir(parent):
+            os.makedirs(parent)
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump({'saved_at': int(now), 'cookies': saved}, f, indent=2)
+        os.replace(tmp, path)
+        return len(saved)
+    except Exception as exc:
+        utils.kodilog('BlackedJAV: failed saving session cookies: {0}'.format(exc))
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+        return 0
+
+
+def _restore_session_cookies():
+    """Restore saved BlackedJAV WordPress auth cookies into utils.cj if missing."""
+    path = _session_path()
+    if not os.path.isfile(path):
+        return 0
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+    except Exception:
+        return 0
+
+    items = data.get('cookies') if isinstance(data, dict) else None
+    if not items:
+        return 0
+
+    now = time.time()
+    existing = set()
+    try:
+        for c in utils.cj:
+            if 'blackedjav' in (c.domain or '').lower():
+                if c.expires is None or c.expires > now:
+                    existing.add(c.name)
+    except Exception:
+        pass
+
+    restored = 0
+    for item in items:
+        name = item.get('name') or ''
+        val = item.get('value')
+        exp = item.get('expires')
+        if not name or val is None:
+            continue
+        if exp is not None and exp <= now:
+            continue
+        if name in existing:
+            continue
+        dom = item.get('domain') or 'blackedjav.com'
+        dot = dom.startswith('.')
+        c = http_cookiejar.Cookie(
+            version=0,
+            name=name,
+            value=val,
+            port=None,
+            port_specified=False,
+            domain=dom,
+            domain_specified=dot,
+            domain_initial_dot=dot,
+            path=item.get('path') or '/',
+            path_specified=True,
+            secure=bool(item.get('secure', True)),
+            expires=exp,
+            discard=False,
+            comment=None,
+            comment_url=None,
+            rest={'HttpOnly': bool(item.get('httpOnly', True))},
+            rfc2109=False,
+        )
+        try:
+            utils.cj.set_cookie(c)
+            restored += 1
+        except Exception:
+            pass
+
+    if restored:
+        try:
+            utils.cj.save(utils.cookiePath, ignore_discard=True)
+        except Exception:
+            pass
+    return restored
+
+
+def _clear_session_cookies():
+    try:
+        path = _session_path()
+        if os.path.isfile(path):
+            os.remove(path)
+    except Exception:
+        pass
 
 
 def _post_login_form(url, form_data):
@@ -560,8 +710,10 @@ def BJLogin(logged=True):
                 utils.addon.setSetting('bjlogged', 'true')
                 utils.addon.setSetting('bjuser', bjuser)
                 utils.addon.setSetting('bjpass', bjpass)
-                utils.notify('BlackedJAV', 'Already logged in')
-                xbmc.executebuiltin('Container.Refresh')
+                _save_session_cookies()
+                if logged:
+                    utils.notify('BlackedJAV', 'Already logged in')
+                    xbmc.executebuiltin('Container.Refresh')
                 return
             utils.notify('BlackedJAV Login', 'Login form nonce not found')
             return
@@ -585,12 +737,13 @@ def BJLogin(logged=True):
             utils.addon.setSetting('bjlogged', 'true')
             utils.addon.setSetting('bjuser', bjuser)
             utils.addon.setSetting('bjpass', bjpass)
+            saved_cnt = _save_session_cookies()
             try:
                 utils.cache.table_name = 'cumination'
                 utils.cache.cacheDelete('%get%')
             except Exception:
                 pass
-            utils.kodilog('BlackedJAV: login ok, wp_cookie={0}'.format(_has_wp_login_cookie()))
+            utils.kodilog('BlackedJAV: login ok, wp_cookie={0}, saved_session={1}'.format(_has_wp_login_cookie(), saved_cnt))
             utils.notify('BlackedJAV', 'Logged in as {0}'.format(bjuser))
         else:
             utils.kodilog('BlackedJAV: login rejected, error_in_resp={0}'.format('woocommerce-error' in (response or '')))
@@ -599,6 +752,7 @@ def BJLogin(logged=True):
             if 'woocommerce-error' in (response or ''):
                 utils.addon.setSetting('bjuser', '')
                 utils.addon.setSetting('bjpass', '')
+                _clear_session_cookies()
     else:
         clear = utils.selector('Clear stored BlackedJAV user & password?', ['Yes', 'No'], reverse=True)
         if not clear:
@@ -607,6 +761,7 @@ def BJLogin(logged=True):
             utils.addon.setSetting('bjuser', '')
             utils.addon.setSetting('bjpass', '')
         utils.addon.setSetting('bjlogged', 'false')
+        _clear_session_cookies()
         try:
             acct_html = utils._getHtml(LOGIN_URL, site.url)
             logout_m = re.search(r'href="([^"]*customer-logout[^"]*)"', acct_html, re.IGNORECASE)
@@ -645,6 +800,11 @@ def Playvid(url, name, download=None):
     has_front_streams = bool(front_direct or front_iframes or front_mega)
 
     if member_url and (has_creds or _is_logged_in() or not has_front_streams):
+        restored = _restore_session_cookies()
+        if _has_wp_login_cookie() and not os.path.isfile(_session_path()):
+            _save_session_cookies()
+        utils.kodilog('BlackedJAV: fetching member_url (restored={0}, wp_cookie={1})'.format(restored, _has_wp_login_cookie()))
+
         vp.progress.update(40, '[CR]Loading membership page[CR]')
         try:
             member_html = utils._getHtml(member_url, url)
@@ -655,7 +815,21 @@ def Playvid(url, name, download=None):
         m_direct, m_iframes = _extract_stream_sources(member_html)
         m_mega = _extract_mega_urls(member_html)
 
-        # If membership page returned no streams at all, refresh login ONCE if credentials are saved
+        # If the first fetch refreshed cf_clearance via FlareSolverr without cookies, re-inject our saved WP
+        # session cookies and retry direct GET once BEFORE doing a full WooCommerce login POST!
+        if not m_direct and not m_iframes and not m_mega:
+            _restore_session_cookies()
+            if _has_wp_login_cookie():
+                utils.kodilog('BlackedJAV: retrying member_url with restored WP cookie before login')
+                try:
+                    member_html = utils._getHtml(member_url, url)
+                except Exception as exc:
+                    utils.kodilog('BlackedJAV: member_url cookie-retry failed: {0}'.format(exc))
+                    member_html = ''
+                m_direct, m_iframes = _extract_stream_sources(member_html)
+                m_mega = _extract_mega_urls(member_html)
+
+        # Only perform a full WooCommerce login if the session cookie is missing or expired server-side
         if not m_direct and not m_iframes and not m_mega and has_creds:
             utils.kodilog('BlackedJAV: no sources on member page (wp_cookie={0}, len={1}), refreshing login'.format(
                 _has_wp_login_cookie(), len(member_html)
