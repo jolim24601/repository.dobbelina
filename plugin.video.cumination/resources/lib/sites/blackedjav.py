@@ -1,0 +1,373 @@
+'''
+    Cumination
+    Copyright (C) 2026 Team Cumination
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <http://www.gnu.org/licenses/>.
+'''
+
+import html as html_module
+import re
+from six.moves import urllib_parse
+import xbmc
+from resources.lib import utils
+from resources.lib.adultsite import AdultSite
+
+site = AdultSite(
+    'blackedjav',
+    '[COLOR hotpink]BlackedJAV[/COLOR]',
+    'https://blackedjav.com/',
+    'https://i0.wp.com/blackedjav.com/wp-content/uploads/2020/03/cropped-LogoMakr_9arb3s-1.png?fit=512%2C512&ssl=1',
+    'blackedjav',
+)
+
+LOGIN_URL = site.url + 'index.php/my-account/'
+AD_IFRAME_HOSTS = ('chaturbate.com', 'bongacams.com', 'stripchat.com', 'livejasmin.com', 'exoclick', 'juicyads', 'trafficjunky')
+
+
+def _is_logged_in():
+    return utils.addon.getSetting('bjlogged') == 'true'
+
+
+def _normalize_url(raw_url):
+    if not raw_url:
+        return ''
+    u = html_module.unescape(raw_url.strip())
+    if u.startswith('//'):
+        return 'https:' + u
+    if u.startswith('/'):
+        return site.url.rstrip('/') + u
+    return u
+
+
+def _parse_cards(listhtml):
+    """Extract video cards from GridMag listing HTML (or fallback entry-content links)."""
+    results = []
+    seen = set()
+
+    if 'gridmag-grid-post-inside' in listhtml:
+        blocks = listhtml.split('gridmag-grid-post-inside')[1:]
+        for block in blocks:
+            title_m = re.search(
+                r'<h3[^>]+class="[^"]*gridmag-grid-post-title[^"]*"[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>',
+                block,
+                re.DOTALL | re.IGNORECASE,
+            )
+            if not title_m:
+                continue
+            vid_url = _normalize_url(title_m.group(1))
+            name = utils.cleantext(re.sub(r'<[^>]+>', '', title_m.group(2)).strip())
+            if not vid_url or not name or vid_url in seen:
+                continue
+            seen.add(vid_url)
+
+            img_m = (
+                re.search(r'data-orig-file="([^"]+)"', block, re.IGNORECASE)
+                or re.search(r'data-large-file="([^"]+)"', block, re.IGNORECASE)
+                or re.search(r'<img[^>]+src="([^"]+)"', block, re.IGNORECASE)
+            )
+            img = _normalize_url(img_m.group(1)) if img_m else ''
+
+            cats = re.findall(r'rel="category tag"[^>]*>([^<]+)<', block, re.IGNORECASE)
+            desc = ', '.join(utils.cleantext(c) for c in cats) if cats else name
+            results.append((name, vid_url, img, desc))
+    else:
+        # Curated static pages (e.g. All Time Most Viewed / Editors Picks)
+        content_m = re.search(r'<div[^>]+class="[^"]*entry-content[^"]*"[^>]*>(.*?)</div>\s*(?:<footer|<!--)', listhtml, re.DOTALL | re.IGNORECASE)
+        scope = content_m.group(1) if content_m else listhtml
+        for m in re.finditer(
+            r'<a[^>]+href="(https?://(?:www\.)?blackedjav\.com/index\.php/\d{4}/\d{2}/\d{2}/[^"]+)"[^>]*>(.*?)</a>',
+            scope,
+            re.DOTALL | re.IGNORECASE,
+        ):
+            vid_url = _normalize_url(m.group(1))
+            inner = m.group(2)
+            if vid_url in seen:
+                continue
+            img_m = re.search(r'data-orig-file="([^"]+)"', inner, re.IGNORECASE) or re.search(r'<img[^>]+src="([^"]+)"', inner, re.IGNORECASE)
+            img = _normalize_url(img_m.group(1)) if img_m else ''
+            text = utils.cleantext(re.sub(r'<[^>]+>', '', inner).strip())
+            if not text:
+                alt_m = re.search(r'(?:title|alt)="([^"]+)"', inner, re.IGNORECASE)
+                text = utils.cleantext(alt_m.group(1)) if alt_m else vid_url.rstrip('/').rsplit('/', 1)[-1].upper()
+            seen.add(vid_url)
+            results.append((text, vid_url, img, text))
+
+    return results
+
+
+def _parse_next_page(listhtml):
+    next_m = re.search(r'<a[^>]+class="[^"]*next page-numbers[^"]*"[^>]+href="([^"]+)"', listhtml, re.IGNORECASE)
+    if not next_m:
+        next_m = re.search(r'href="([^"]+)"[^>]*class="[^"]*next page-numbers[^"]*"', listhtml, re.IGNORECASE)
+    if not next_m:
+        return None, '', ''
+    next_url = _normalize_url(next_m.group(1))
+    np_m = re.search(r'/page/(\d+)/?', next_url)
+    np = np_m.group(1) if np_m else ''
+    pages = re.findall(r'class="page-numbers"[^>]*>(\d+)<', listhtml, re.IGNORECASE)
+    lp = '/' + str(max(int(p) for p in pages)) if pages else ''
+    return next_url, np, lp
+
+
+def _extract_login_nonce(login_html):
+    nonce_m = re.search(r'name="woocommerce-login-nonce"[^>]*value="([^"]+)"', login_html, re.IGNORECASE)
+    if not nonce_m:
+        nonce_m = re.search(r'value="([^"]+)"[^>]*name="woocommerce-login-nonce"', login_html, re.IGNORECASE)
+    ref_m = re.search(r'name="_wp_http_referer"[^>]*value="([^"]+)"', login_html, re.IGNORECASE)
+    nonce = nonce_m.group(1) if nonce_m else ''
+    ref = ref_m.group(1) if ref_m else '/index.php/my-account/'
+    return nonce, ref
+
+
+def _extract_stream_sources(video_html):
+    """Extract embedded stream iframes and direct media URLs from a video post."""
+    content_m = re.search(r'<div[^>]+class="[^"]*entry-content[^"]*"[^>]*>(.*?)<div[^>]+class="[^"]*sharedaddy', video_html, re.DOTALL | re.IGNORECASE)
+    if not content_m:
+        content_m = re.search(r'<div[^>]+class="[^"]*entry-content[^"]*"[^>]*>(.*)', video_html, re.DOTALL | re.IGNORECASE)
+    scope = content_m.group(1) if content_m else video_html
+
+    direct_urls = []
+    iframe_urls = []
+    seen = set()
+
+    for m in re.finditer(r'<source[^>]+src=["\']([^"\']+)["\']', scope, re.IGNORECASE):
+        u = _normalize_url(m.group(1))
+        if u and u not in seen and u.lower().startswith(('http://', 'https://')):
+            seen.add(u)
+            direct_urls.append(u)
+
+    for m in re.finditer(r'<iframe[^>]+src=["\']([^"\']+)["\']', scope, re.IGNORECASE):
+        u = _normalize_url(m.group(1))
+        if not u or u in seen:
+            continue
+        low = u.lower()
+        if any(ad in low for ad in AD_IFRAME_HOSTS):
+            continue
+        if low.startswith(('http://', 'https://')):
+            seen.add(u)
+            iframe_urls.append(u)
+
+    return direct_urls, iframe_urls
+
+
+def _parse_categories_and_tags(home_html, kind='category'):
+    items = {}
+    pattern = r'href="(https?://(?:www\.)?blackedjav\.com/index\.php/{0}/[^"]+)"[^>]*>([^<]+)<'.format(kind)
+    for url, label in re.findall(pattern, home_html, re.IGNORECASE):
+        clean_url = _normalize_url(url)
+        clean_label = utils.cleantext(label.strip())
+        if clean_url and clean_label and clean_url not in items:
+            items[clean_url] = clean_label
+    return sorted(items.items(), key=lambda x: x[1].lower())
+
+
+@site.register(default_mode=True)
+def Main():
+    site.add_dir('[COLOR violet]All Time Most Viewed[/COLOR]', site.url + 'index.php/all-time-most-viewed/', 'List', site.img_cat)
+    site.add_dir('[COLOR violet]Editors Picks[/COLOR]', site.url + 'index.php/editors-picks/', 'List', site.img_cat)
+    site.add_dir('[COLOR hotpink]New Releases[/COLOR]', site.url + 'index.php/category/new-releases/', 'List', site.img_cat)
+    site.add_dir('[COLOR hotpink]Categories[/COLOR]', site.url, 'Categories', site.img_cat)
+    site.add_dir('[COLOR hotpink]Tags[/COLOR]', site.url, 'Tags', site.img_tags)
+    site.add_dir('[COLOR hotpink]Search[/COLOR]', site.url + '?s=', 'Search', site.img_search)
+    if _is_logged_in():
+        user = utils.addon.getSetting('bjuser') or 'Account'
+        site.add_dir('[COLOR hotpink]Logout ({0})[/COLOR]'.format(user), '', 'BJLogin', site.img_logout, Folder=False)
+    else:
+        site.add_dir('[COLOR hotpink]Login[/COLOR]', '', 'BJLogin', site.img_login, Folder=False)
+    List(site.url)
+
+
+@site.register()
+def List(url):
+    try:
+        listhtml = utils.getHtml(url, site.url)
+    except Exception:
+        utils.eod()
+        return
+
+    if not listhtml:
+        utils.eod()
+        return
+
+    cards = _parse_cards(listhtml)
+    for name, vid_url, img, desc in cards:
+        contextmenu = []
+        lookup_url = utils.addon_sys + '?mode=blackedjav.Lookupinfo&url=' + urllib_parse.quote_plus(vid_url)
+        contextmenu.append(('[COLOR deeppink]Lookup info[/COLOR]', 'RunPlugin(' + lookup_url + ')'))
+        site.add_download_link(name, vid_url, 'Playvid', img, desc, contextm=contextmenu)
+
+    next_url, np, lp = _parse_next_page(listhtml)
+    if next_url:
+        site.add_dir('[COLOR hotpink]Next Page...[/COLOR] ({0}{1})'.format(np, lp), next_url, 'List', site.img_next)
+
+    utils.eod()
+
+
+@site.register()
+def Categories(url):
+    try:
+        cathtml = utils.getHtml(url, site.url)
+    except Exception:
+        utils.eod()
+        return
+    for caturl, name in _parse_categories_and_tags(cathtml, 'category'):
+        site.add_dir(name, caturl, 'List', '')
+    utils.eod()
+
+
+@site.register()
+def Tags(url):
+    try:
+        taghtml = utils.getHtml(url, site.url)
+    except Exception:
+        utils.eod()
+        return
+    for tagurl, name in _parse_categories_and_tags(taghtml, 'tag'):
+        site.add_dir(name, tagurl, 'List', '')
+    utils.eod()
+
+
+@site.register()
+def Search(url, keyword=None):
+    if not keyword:
+        site.search_dir(url, 'Search')
+    else:
+        List(url + urllib_parse.quote_plus(keyword))
+
+
+@site.register()
+def BJLogin(logged=True):
+    bjlogged = _is_logged_in()
+    if not logged:
+        bjlogged = False
+        utils.addon.setSetting('bjlogged', 'false')
+
+    if not bjlogged:
+        bjuser = utils.addon.getSetting('bjuser') or ''
+        bjpass = utils.addon.getSetting('bjpass') or ''
+        if not bjuser:
+            bjuser = utils._get_keyboard(default=bjuser, heading='Input your BlackedJAV username or email')
+            if not bjuser:
+                return
+            bjpass = utils._get_keyboard(default=bjpass, heading='Input your BlackedJAV password', hidden=True)
+            if not bjpass:
+                return
+
+        try:
+            login_page = utils._getHtml(LOGIN_URL, site.url)
+        except Exception:
+            utils.notify('BlackedJAV Login', 'Could not load login page')
+            return
+
+        nonce, referer = _extract_login_nonce(login_page)
+        if not nonce:
+            if 'woocommerce-MyAccount-navigation' in login_page or 'customer-logout' in login_page:
+                utils.addon.setSetting('bjlogged', 'true')
+                utils.addon.setSetting('bjuser', bjuser)
+                utils.addon.setSetting('bjpass', bjpass)
+                utils.notify('BlackedJAV', 'Already logged in')
+                xbmc.executebuiltin('Container.Refresh')
+                return
+            utils.notify('BlackedJAV Login', 'Login form nonce not found')
+            return
+
+        form_data = {
+            'username': bjuser,
+            'password': bjpass,
+            'rememberme': 'forever',
+            'woocommerce-login-nonce': nonce,
+            '_wp_http_referer': referer,
+            'login': 'Log in',
+        }
+        try:
+            response = utils._postHtml(LOGIN_URL, form_data=form_data, headers={'Referer': LOGIN_URL})
+        except Exception:
+            utils.notify('BlackedJAV Login', 'Login request failed')
+            return
+
+        if ('woocommerce-MyAccount-navigation' in response or 'customer-logout' in response) and 'woocommerce-error' not in response:
+            utils.addon.setSetting('bjlogged', 'true')
+            utils.addon.setSetting('bjuser', bjuser)
+            utils.addon.setSetting('bjpass', bjpass)
+            utils.notify('BlackedJAV', 'Logged in as {0}'.format(bjuser))
+        else:
+            utils.notify('BlackedJAV Login Failed', 'Please check your username or password')
+            utils.addon.setSetting('bjlogged', 'false')
+            utils.addon.setSetting('bjuser', '')
+            utils.addon.setSetting('bjpass', '')
+    else:
+        clear = utils.selector('Clear stored BlackedJAV user & password?', ['Yes', 'No'], reverse=True)
+        if not clear:
+            return
+        if clear == 'Yes':
+            utils.addon.setSetting('bjuser', '')
+            utils.addon.setSetting('bjpass', '')
+        utils.addon.setSetting('bjlogged', 'false')
+        try:
+            acct_html = utils._getHtml(LOGIN_URL, site.url)
+            logout_m = re.search(r'href="([^"]*customer-logout[^"]*)"', acct_html, re.IGNORECASE)
+            if logout_m:
+                utils._getHtml(_normalize_url(logout_m.group(1)), LOGIN_URL)
+        except Exception:
+            pass
+        utils.notify('BlackedJAV', 'Logged out')
+
+    if logged:
+        xbmc.executebuiltin('Container.Refresh')
+
+
+@site.register()
+def Playvid(url, name, download=None):
+    vp = utils.VideoPlayer(name, download)
+    vp.progress.update(25, '[CR]Loading video page[CR]')
+    try:
+        videohtml = utils.getHtml(url, site.url)
+    except Exception:
+        vp.progress.close()
+        return
+
+    if not videohtml:
+        vp.progress.close()
+        return
+
+    # If session expired on a members-only post and credentials are saved, try refreshing login once
+    if _is_logged_in() and 'woocommerce-form-login' in videohtml and utils.addon.getSetting('bjuser') and utils.addon.getSetting('bjpass'):
+        BJLogin(logged=False)
+        try:
+            videohtml = utils._getHtml(url, site.url)
+        except Exception:
+            pass
+
+    direct_urls, iframe_urls = _extract_stream_sources(videohtml)
+    if direct_urls:
+        vp.progress.update(75, '[CR]Playing direct link[CR]')
+        vp.play_from_direct_link(direct_urls[0] + '|Referer=' + url + '&User-Agent=' + utils.USER_AGENT)
+    elif iframe_urls:
+        vp.progress.update(75, '[CR]Resolving embedded stream[CR]')
+        vp.play_from_link_list(iframe_urls)
+    else:
+        vp.progress.close()
+        utils.notify('BlackedJAV', 'No playable video sources found on page')
+
+
+@site.register()
+def Lookupinfo(url):
+    lookup_list = [
+        ('Actress', r'Actress:</strong>\s*</strong>.*?href="([^"]+)">([^<]+)<', ''),
+        ('Studio', r'Studio Label:</strong>\s*</strong>\s*<a[^>]+href="([^"]+)">([^<]+)<', ''),
+        ('Tags', r'href="(https?://(?:www\.)?blackedjav\.com/index\.php/tag/[^"]+)"[^>]*>([^<]+)<', ''),
+        ('Categories', r'href="(https?://(?:www\.)?blackedjav\.com/index\.php/category/[^"]+)"[^>]*>([^<]+)<', ''),
+    ]
+    lookupinfo = utils.LookupInfo(site.url, url, 'blackedjav.List', lookup_list)
+    lookupinfo.getinfo()

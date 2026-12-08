@@ -39,6 +39,7 @@ SEARCH_SITES = (
     ("txxx", "TXXX", "txxx.Search", "https://txxx.com/search."),
     ("missav", "MissAV", "missav.Search", "https://missav123.com/en/search/"),
     ("javguru", "JavGuru", "javguru.Search", "https://jav.guru/?s="),
+    ("blackedjav", "BlackedJAV", "blackedjav.Search", "https://blackedjav.com/?s="),
 )
 
 SEARCH_SITES_BY_ID = {entry[0]: entry for entry in SEARCH_SITES}

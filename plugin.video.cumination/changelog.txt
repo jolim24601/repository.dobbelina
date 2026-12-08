@@ -1,3 +1,7 @@
+[B]Version 1.1.224[/B]
+- New Site: Added BlackedJAV (Recently Added, All Time Most Viewed, Editors Picks, New Releases, Categories, Tags, Search, Lookup info, and WooCommerce Login/Logout)
+- Multi-Site Search: Added BlackedJAV as an optional selectable site
+
 [B]Version 1.1.223[/B]
 - Context Menu: Added "Search suggested terms..." on every video (suggests performers/models, studios, tags, JAV codes, and title phrases from page metadata & title and launches Multi-Site Search in 1 click)
 
