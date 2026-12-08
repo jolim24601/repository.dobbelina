@@ -108,6 +108,9 @@ class _SilentProgress(object):
         pass
 
 
+MAX_SKIP_ATTEMPTS = 5
+
+
 @url_dispatcher.register()
 def playQueueOffset(offset=1):
     global progress
@@ -115,20 +118,8 @@ def playQueueOffset(offset=1):
     from resources.lib import play_queue as _play_queue
     from resources.lib import site_loader as _site_loader
 
-    step = int(offset)
-    item, new_idx, total = _play_queue.get_adjacent_item(_basics.queuePath, step)
-    if not item:
-        msg = 'End of current list' if step > 0 else 'Start of current list'
-        notify('Cumination', msg, duration=2000)
-        return
-
+    step = 1 if int(offset) >= 0 else -1
     direction_label = 'Next' if step > 0 else 'Previous'
-    clean_title = _play_queue.strip_kodi_tags(item.get('name', ''))
-    notify(
-        'Loading {} ({}/{})'.format(direction_label, new_idx + 1, total),
-        clean_title,
-        duration=2500,
-    )
 
     win = xbmcgui.Window(10000)
     win.setProperty('cumination.skipping', 'true')
@@ -137,23 +128,45 @@ def playQueueOffset(offset=1):
     _basics.silent_skip = True
     progress = _SilentProgress()
     try:
-        mode = item['mode']
-        _basics.current_play_context = {
-            'url': item['url'],
-            'mode': mode,
-            'name': item['name'],
-        }
-        _site_loader.ensure_mode_loaded(mode)
-        URL_Dispatcher.dispatch(
-            mode,
-            {'url': item['url'], 'name': item['name'], 'mode': mode},
-        )
-    except Exception as exc:
-        kodilog('playQueueOffset error: {}'.format(exc))
-        notify('Skip failed', clean_title)
+        for attempt in range(MAX_SKIP_ATTEMPTS):
+            item, new_idx, total = _play_queue.get_adjacent_item(_basics.queuePath, step)
+            if not item:
+                msg = 'End of current list' if step > 0 else 'Start of current list'
+                notify('Cumination', msg, duration=2000)
+                return
+
+            clean_title = _play_queue.strip_kodi_tags(item.get('name', ''))
+            prefix = 'Loading' if attempt == 0 else 'Broken link, trying'
+            notify(
+                '{} {} ({}/{})'.format(prefix, direction_label, new_idx + 1, total),
+                clean_title,
+                duration=2500,
+            )
+
+            _basics.skip_played = False
+            mode = item['mode']
+            _basics.current_play_context = {
+                'url': item['url'],
+                'mode': mode,
+                'name': item['name'],
+            }
+            try:
+                _site_loader.ensure_mode_loaded(mode)
+                URL_Dispatcher.dispatch(
+                    mode,
+                    {'url': item['url'], 'name': item['name'], 'mode': mode},
+                )
+            except Exception as exc:
+                kodilog('playQueueOffset attempt {} error on {}: {}'.format(attempt + 1, mode, exc))
+
+            if _basics.skip_played:
+                return
+
+        notify('Cumination', 'Could not find a playable video nearby', duration=3000)
     finally:
         progress = orig_progress
         _basics.silent_skip = False
+        _basics.skip_played = False
         win.clearProperty('cumination.skipping')
 
 
@@ -805,6 +818,11 @@ def playvid(videourl, name, download=None, subtitle=None, IA_check='check'):
         else:
             listitem.setPath(str(videourl))
             xbmcplugin.setResolvedUrl(addon_handle, True, listitem)
+        try:
+            from resources.lib import basics as _basics
+            _basics.skip_played = True
+        except Exception:
+            pass
 
 
 def _set_direct_mime_type(url, listitem):
@@ -871,7 +889,15 @@ def inputstream_check(url, listitem, IA_check):
 @url_dispatcher.register()
 def PlayStream(name, url):
     item = xbmcgui.ListItem(name, path=url)
-    xbmcplugin.setResolvedUrl(int(sys.argv[1]), True, item)
+    if int(sys.argv[1]) == -1:
+        xbmc.Player().play(url, item)
+    else:
+        xbmcplugin.setResolvedUrl(int(sys.argv[1]), True, item)
+    try:
+        from resources.lib import basics as _basics
+        _basics.skip_played = True
+    except Exception:
+        pass
     return
 
 
@@ -1774,7 +1800,10 @@ def selector(dialog_name, select_from, setting_valid=False, sort_by=None, revers
         values = None
     if not keys:
         return None
-    if (setting_valid and int(addon.getSetting(setting_valid)) != 4) or (len(keys) == 1 and not show_on_one):
+    from resources.lib import basics as _basics
+    if getattr(_basics, 'silent_skip', False):
+        selected = 0
+    elif (setting_valid and int(addon.getSetting(setting_valid)) != 4) or (len(keys) == 1 and not show_on_one):
         selected = 0
     else:
         selected = dialog.select(dialog_name, keys)
@@ -1784,9 +1813,12 @@ def selector(dialog_name, select_from, setting_valid=False, sort_by=None, revers
 
 
 def prefquality(video_list, sort_by=None, reverse=False):
+    from resources.lib import basics as _basics
     maxquality = int(addon.getSetting('qualityask'))
-    if maxquality == 4:
+    if maxquality == 4 and not getattr(_basics, 'silent_skip', False):
         return selector(i18n('pick_qual'), video_list, sort_by=sort_by, reverse=reverse)
+    if maxquality == 4:
+        maxquality = 0
 
     vidurl = None
     if isinstance(video_list, dict):
@@ -1992,7 +2024,8 @@ class VideoPlayer():
         if not sources:
             return
 
-        dontask = addon.getSetting("dontask") == "true"
+        from resources.lib import basics as _basics
+        dontask = addon.getSetting("dontask") == "true" or getattr(_basics, 'silent_skip', False)
 
         if dontask or len(sources) == 1:
             start_idx = 0

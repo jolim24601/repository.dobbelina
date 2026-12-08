@@ -58,6 +58,7 @@ _directory_items = []
 _queue_items = []
 current_play_context = {}
 silent_skip = False
+skip_played = False
 
 MIN_DURATION_MINUTES = (0, 5, 10, 15, 20, 30, 45, 60)
 MIN_DURATION_LABELS = ('Off', '5+ min', '10+ min', '15+ min', '20+ min', '30+ min', '45+ min', '60+ min')

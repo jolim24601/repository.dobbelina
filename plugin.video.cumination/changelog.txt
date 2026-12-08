@@ -1,3 +1,7 @@
+[B]Version 1.1.220[/B]
+- Playback: Auto-pick best quality and hoster with zero popups during double-tap Next/Previous skip (normal clicks still ask when configured)
+- Playback: Automatically skip over broken/unresolvable links (up to 5 tries) when double-tapping Next/Previous
+
 [B]Version 1.1.219[/B]
 - Playback: Keep current fullscreen video playing while double-tap Next/Previous resolves silently in the background (no drop to menu, no blocking "Playing video" modal)
 
