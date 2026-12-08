@@ -1,3 +1,7 @@
+[B]Version 1.1.227[/B]
+- BlackedJAV: Fixed false-positive re-login loop (pmpro_content_message appeared in page CSS) and matched saved browser User-Agent on login POST
+- BlackedJAV: Fixed MixDrop P.A.C.K.E.R. script extraction (nested parentheses in header) and added multi-mirror MixDrop unpacking
+
 [B]Version 1.1.226[/B]
 - BlackedJAV: Added built-in MixDrop/mxdrop.sx stream unpacker + mixdrop.ag ResolveURL fallback (fixes "Could not find a supported link")
 - BlackedJAV: Auto-detect and load English .srt subtitles on membership video pages

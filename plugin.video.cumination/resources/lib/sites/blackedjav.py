@@ -189,9 +189,18 @@ def _resolve_mixdrop_html(embed_html, embed_url):
     """Unpack MixDrop embed HTML and extract the direct stream URL."""
     if not embed_html:
         return None
-    for packed_m in re.finditer(r'(eval\(function\(p,a,c,k,e,d\).*?\)\))', embed_html, re.DOTALL):
+
+    candidates = []
+    for script_m in re.finditer(r'<script[^>]*>(.*?)</script>', embed_html, re.DOTALL | re.IGNORECASE):
+        body = script_m.group(1)
+        if jsunpack.detect(body):
+            candidates.append(body)
+    if not candidates and jsunpack.detect(embed_html):
+        candidates.append(embed_html)
+
+    for blob in candidates:
         try:
-            unpacked = jsunpack.unpack(packed_m.group(1))
+            unpacked = jsunpack.unpack(blob)
         except Exception:
             continue
         for pat in (
@@ -214,24 +223,53 @@ def _resolve_mixdrop_html(embed_html, embed_url):
 
 
 def _resolve_mixdrop(embed_url):
-    """Fetch and unpack a MixDrop/mxdrop embed directly so new mirror domains always work."""
-    try:
-        embed_html = utils._getHtml(embed_url, site.url)
-    except Exception:
-        return None
-    # Follow JS redirect if MixDrop bounces to a mirror domain
-    redir = re.search(r'window\.location\s*=\s*["\']([^"\']+)["\']', embed_html or '', re.IGNORECASE)
-    if redir:
-        next_url = _normalize_url(redir.group(1))
-        if next_url.startswith('/'):
-            parsed = urllib_parse.urlparse(embed_url)
-            next_url = '{0}://{1}{2}'.format(parsed.scheme or 'https', parsed.netloc, next_url)
+    """Fetch and unpack a MixDrop/mxdrop embed directly across mirrors."""
+    m = MIXDROP_HOST_RE.match(embed_url)
+    urls_to_try = [embed_url]
+    if m:
+        path = m.group(1)
+        for host in ('mxdrop.to', 'm1xdrop.net', 'mixdrop.ag', 'mixdrop.ps'):
+            alt = 'https://{0}/{1}'.format(host, path)
+            if alt not in urls_to_try:
+                urls_to_try.append(alt)
+
+    for candidate_url in urls_to_try:
         try:
-            embed_url = next_url
-            embed_html = utils._getHtml(embed_url, site.url)
+            embed_html = utils._getHtml(candidate_url, site.url, ignoreCertificateErrors=True)
         except Exception:
-            return None
-    return _resolve_mixdrop_html(embed_html, embed_url)
+            continue
+        if not embed_html:
+            continue
+        redir = re.search(r'window\.location\s*=\s*["\']([^"\']+)["\']', embed_html, re.IGNORECASE)
+        if redir:
+            next_url = _normalize_url(redir.group(1))
+            if next_url.startswith('/'):
+                parsed = urllib_parse.urlparse(candidate_url)
+                next_url = '{0}://{1}{2}'.format(parsed.scheme or 'https', parsed.netloc, next_url)
+            try:
+                candidate_url = next_url
+                embed_html = utils._getHtml(candidate_url, site.url, ignoreCertificateErrors=True)
+            except Exception:
+                continue
+        resolved = _resolve_mixdrop_html(embed_html, candidate_url)
+        if resolved:
+            return resolved
+    return None
+
+
+def _is_login_gated(page_html):
+    """Check only entry-content (not page CSS/head) for membership login walls."""
+    scope = _extract_entry_content(page_html)
+    scope_no_style = re.sub(r'<style[^>]*>.*?</style>', '', scope, flags=re.DOTALL | re.IGNORECASE)
+    low = scope_no_style.lower()
+    return (
+        'woocommerce-form-login' in low
+        or 'class="pmpro_content_message' in low
+        or "class='pmpro_content_message" in low
+        or 'this content is for' in low
+        or 'please log in' in low
+        or 'must be logged in' in low
+    )
 
 
 def _expand_resolveurl_mirrors(iframe_urls):
@@ -413,8 +451,15 @@ def BJLogin(logged=True):
             '_wp_http_referer': referer,
             'login': 'Log in',
         }
+        post_headers = {'Referer': LOGIN_URL}
         try:
-            response = utils._postHtml(LOGIN_URL, form_data=form_data, headers={'Referer': LOGIN_URL})
+            cf_ident = utils._cf_get_identity('blackedjav.com')
+            if isinstance(cf_ident, dict) and cf_ident.get('user_agent'):
+                post_headers['User-Agent'] = cf_ident['user_agent']
+        except Exception:
+            pass
+        try:
+            response = utils._postHtml(LOGIN_URL, form_data=form_data, headers=post_headers)
         except Exception:
             utils.notify('BlackedJAV Login', 'Login request failed')
             return
@@ -483,27 +528,19 @@ def Playvid(url, name, download=None):
             except Exception:
                 videohtml = ''
 
-            # If session expired and credentials are stored, refresh login once and retry
-            needs_login = (
-                'woocommerce-form-login' in videohtml
-                or 'pmpro_content_message' in videohtml
-                or 'this content is for' in videohtml.lower()
-                or 'please log in' in videohtml.lower()
-            )
-            if needs_login and _is_logged_in() and utils.addon.getSetting('bjuser') and utils.addon.getSetting('bjpass'):
-                BJLogin(logged=False)
-                try:
-                    videohtml = utils._getHtml(member_url, url)
-                except Exception:
-                    videohtml = ''
-
             direct_urls, iframe_urls = _extract_stream_sources(videohtml)
 
-            if not direct_urls and not iframe_urls and (
-                'woocommerce-form-login' in videohtml
-                or 'pmpro_content_message' in videohtml
-                or 'membership' in videohtml.lower()
-            ):
+            # Only re-login if NO playable streams were found AND entry-content actually shows a login wall
+            if not direct_urls and not iframe_urls and _is_login_gated(videohtml):
+                if _is_logged_in() and utils.addon.getSetting('bjuser') and utils.addon.getSetting('bjpass'):
+                    BJLogin(logged=False)
+                    try:
+                        videohtml = utils._getHtml(member_url, url)
+                    except Exception:
+                        videohtml = ''
+                    direct_urls, iframe_urls = _extract_stream_sources(videohtml)
+
+            if not direct_urls and not iframe_urls and _is_login_gated(videohtml):
                 vp.progress.close()
                 utils.notify('BlackedJAV', 'Membership login required — use Login in BlackedJAV menu')
                 return
