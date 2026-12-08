@@ -34,6 +34,8 @@ url_dispatcher = URL_Dispatcher('favorites')
 dialog = utils.dialog
 favoritesdb = basics.favoritesdb
 orders = {'random': 'RANDOM()', 'date added': 'ROWID DESC', 'name': 'NAME COLLATE NOCASE', 'site & date': 'MODE, ROWID DESC', 'site & name': 'MODE, DOMAIN, NAME COLLATE NOCASE', 'site & date, in folders': 'MODE, ROWID DESC', 'site & name, in folders': 'MODE, NAME COLLATE NOCASE', 'category, in folders': 'ROWID DESC'}
+cat_orders = {'name (A-Z)': 'name', 'most favorites': 'count'}
+RECENT_HISTORY_LIMIT = 100
 
 
 def _init_db():
@@ -49,6 +51,8 @@ def _init_db():
             "CREATE TABLE IF NOT EXISTS favorite_categories (url TEXT NOT NULL, category TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'auto', PRIMARY KEY (url, category));"
             "CREATE INDEX IF NOT EXISTS idx_fav_cat_category ON favorite_categories (category);"
             "CREATE TABLE IF NOT EXISTS favorite_meta_sync (url TEXT PRIMARY KEY, status TEXT NOT NULL, synced_at TEXT NOT NULL);"
+            "CREATE TABLE IF NOT EXISTS play_history (url TEXT PRIMARY KEY, name TEXT, mode TEXT, image TEXT, played_at REAL);"
+            "CREATE INDEX IF NOT EXISTS idx_play_history_played_at ON play_history (played_at DESC);"
         )
 
         c.execute('PRAGMA table_info(favorites);')
@@ -57,7 +61,7 @@ def _init_db():
             c.execute("ALTER TABLE favorites ADD COLUMN duration")
             c.execute("ALTER TABLE favorites ADD COLUMN quality")
         conn.commit()
-        basics.addon.setSetting('fav_db_schema', '3')
+        basics.addon.setSetting('fav_db_schema', '4')
         basics.clear_settings_cache()
     except Exception:
         pass
@@ -65,7 +69,7 @@ def _init_db():
         conn.close()
 
 
-if not os.path.isfile(favoritesdb) or basics.get_setting('fav_db_schema') != '3':
+if not os.path.isfile(favoritesdb) or basics.get_setting('fav_db_schema') != '4':
     _init_db()
 
 
@@ -128,25 +132,6 @@ def List(url=1):
     if favorder == 'category, in folders':
         _render_category_folders(page, items_per_page, offset, custom_sites_enabled)
         return
-
-    if page == 1 and 'folders' not in favorder:
-        from resources.lib import fav_categories
-        cats, uncat_count = fav_categories.get_category_counts(favoritesdb, custom_sites_enabled)
-        if cats:
-            basics.addDir(
-                '[COLOR hotpink]Browse all categories[/COLOR] [COLOR thistle][{} categories][/COLOR]'.format(len(cats)),
-                '1',
-                'favorites.FavCategories',
-                basics.cum_image('cum-cat.png'),
-            )
-            top_cats = [c_item for c_item in cats if c_item[1] >= 2][:6] or cats[:5]
-            for cat_name, cnt in top_cats:
-                basics.addDir(
-                    '[COLOR deepskyblue]{}[/COLOR] [COLOR thistle][{} favorites][/COLOR]'.format(cat_name, cnt),
-                    cat_name,
-                    'favorites.FavListCategory',
-                    basics.cum_image('cum-cat.png'),
-                )
 
     conn = sqlite3.connect(favoritesdb)
     conn.text_factory = str
@@ -221,10 +206,29 @@ ELSE mode END domain FROM favorites ORDER BY rowid;"""
         return
 
 
+def _get_cat_order():
+    val = basics.get_setting("catorder") or 'name (A-Z)'
+    return val if val in cat_orders else 'name (A-Z)'
+
+
 def _render_category_folders(page, items_per_page, offset, custom_sites_enabled):
     from resources.lib import fav_categories
 
-    cats, uncat_count = fav_categories.get_category_counts(favoritesdb, custom_sites_enabled)
+    catorder = _get_cat_order()
+    if page == 1:
+        basics.addDir(
+            '[COLOR violet]Sort categories by: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(catorder),
+            '',
+            'favorites.CatOrder',
+            '',
+            Folder=False,
+        )
+
+    cats, uncat_count = fav_categories.get_category_counts(
+        favoritesdb,
+        custom_sites_enabled,
+        sort_by=cat_orders[catorder],
+    )
     entries = list(cats)
     if uncat_count > 0:
         entries.append(('__uncategorized__', uncat_count))
@@ -250,6 +254,129 @@ def _render_category_folders(page, items_per_page, offset, custom_sites_enabled)
             '',
         )
     utils.eod(utils.addon_handle)
+
+
+@url_dispatcher.register()
+def CatOrder():
+    choice = utils.selector('Sort categories by', list(cat_orders.keys()), show_on_one=True)
+    if choice:
+        utils.addon.setSetting('catorder', choice)
+        basics.clear_settings_cache()
+        xbmc.executebuiltin('Container.Refresh')
+
+
+def record_recently_played(url, mode, name, image=''):
+    """Record a played video into the 100-item Recently Played queue."""
+    if not url or not mode:
+        return
+    import time
+    clean_name = re.sub(r'^\[COLOR hotpink\]\[[^\]]+\]\[/COLOR\]\s*', '', name or '').strip() or url
+    conn = sqlite3.connect(favoritesdb)
+    conn.text_factory = str
+    c = conn.cursor()
+    try:
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS play_history (url TEXT PRIMARY KEY, name TEXT, mode TEXT, image TEXT, played_at REAL)"
+        )
+        c.execute(
+            "INSERT OR REPLACE INTO play_history (url, name, mode, image, played_at) VALUES (?, ?, ?, ?, ?)",
+            (url, clean_name, mode, image or '', time.time()),
+        )
+        c.execute(
+            "DELETE FROM play_history WHERE url NOT IN (SELECT url FROM play_history ORDER BY played_at DESC LIMIT ?)",
+            (RECENT_HISTORY_LIMIT,),
+        )
+        conn.commit()
+    except sqlite3.Error:
+        pass
+    finally:
+        conn.close()
+
+
+@url_dispatcher.register()
+def ListRecent(url=1):
+    page = int(url) if url else 1
+    items_per_page = basics.get_setting("item.limit")
+    items_per_page = 1000000 if items_per_page in ('0', '') else int(items_per_page)
+    offset = (page - 1) * items_per_page
+
+    adultsites = site_loader.get_all_site_infos()
+    conn = sqlite3.connect(favoritesdb)
+    conn.text_factory = str
+    c = conn.cursor()
+    try:
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS play_history (url TEXT PRIMARY KEY, name TEXT, mode TEXT, image TEXT, played_at REAL)"
+        )
+        c.execute("SELECT COUNT(*) FROM play_history")
+        total_items = c.fetchone()[0]
+
+        if page == 1 and total_items > 0:
+            basics.addDir('[COLOR red]Clear recently played[/COLOR]', '', 'favorites.clear_recent', '', Folder=False)
+
+        c.execute(
+            "SELECT name, url, mode, image FROM play_history ORDER BY played_at DESC LIMIT ? OFFSET ?",
+            (items_per_page, offset),
+        )
+        rows = c.fetchall()
+        for (name, vid_url, mode, img) in rows:
+            site_name = mode.split('.')[0] if '.' in mode else mode
+            domain = ''
+            if vid_url.lower().startswith('http'):
+                parts = vid_url.split('//', 1)[-1].split('/', 1)
+                domain = parts[0] if parts else ''
+            sitename = get_site_name(site_name, domain, adultsites)
+            display_name = '[COLOR hotpink][{}][/COLOR] {}'.format(sitename, name)
+            rm_url = (
+                basics.addon_sys
+                + "?mode=favorites.remove_recent&url="
+                + six.moves.urllib_parse.quote_plus(vid_url)
+            )
+            cm = [('[COLOR red]Remove from recently played[/COLOR]', 'RunPlugin(' + rm_url + ')')]
+            basics.addDownLink(display_name, vid_url, mode, img or '', desc='', stream='', fav='add', contextm=cm)
+
+        if total_items == 0:
+            utils.notify('Recently Played', 'No recently played videos yet')
+
+        pages = (total_items - 1) // items_per_page + 1 if total_items else 1
+        if total_items > offset + items_per_page:
+            basics.addDir(
+                '[COLOR orange]Next Page ({}/{})[/COLOR]'.format(page + 1, pages),
+                str(page + 1),
+                'favorites.ListRecent',
+                '',
+            )
+    finally:
+        conn.close()
+    utils.eod(utils.addon_handle)
+
+
+@url_dispatcher.register()
+def remove_recent(url):
+    conn = sqlite3.connect(favoritesdb)
+    c = conn.cursor()
+    try:
+        c.execute("DELETE FROM play_history WHERE url = ?", (url,))
+        conn.commit()
+    finally:
+        conn.close()
+    utils.notify('Recently Played', 'Removed from history')
+    xbmc.executebuiltin('Container.Refresh')
+
+
+@url_dispatcher.register()
+def clear_recent():
+    if not utils.dialog.yesno('Warning', 'Clear all recently played history?', nolabel='No', yeslabel='Yes'):
+        return
+    conn = sqlite3.connect(favoritesdb)
+    c = conn.cursor()
+    try:
+        c.execute("DELETE FROM play_history")
+        conn.commit()
+    finally:
+        conn.close()
+    utils.notify('Recently Played', 'History cleared')
+    xbmc.executebuiltin('Container.Refresh')
 
 
 @url_dispatcher.register()

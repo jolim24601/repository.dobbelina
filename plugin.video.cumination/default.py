@@ -50,6 +50,8 @@ def INDEX():
                            basics.cum_image('cum-sites.png'), '', list_avail=False)
     url_dispatcher.add_dir('[COLOR white]{}[/COLOR]'.format(utils.i18n('fav_videos')), '1', 'favorites.List',
                            basics.cum_image('cum-favorites.png'), '', list_avail=False)
+    url_dispatcher.add_dir('[COLOR white]Recently Played[/COLOR]', '1', 'favorites.ListRecent',
+                           basics.cum_image('cum-player.png'), '', list_avail=False)
     url_dispatcher.add_dir(
         '[COLOR deepskyblue]Min video length:[/COLOR] [COLOR orange]{}[/COLOR]'.format(basics.get_min_duration_label()),
         '',
@@ -157,6 +159,11 @@ def process_queries(argv):
         argv = sys.argv
     queries = utils.parse_query(argv[2])
     mode = queries.get('mode', None)
+    basics.current_play_context = {
+        'url': queries.get('url', '') or '',
+        'mode': mode or '',
+        'name': queries.get('name', '') or '',
+    }
     site_loader.ensure_mode_loaded(mode)
     widget = bool(queries.get('widget', ''))
     if widget and mode:

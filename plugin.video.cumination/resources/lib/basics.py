@@ -54,6 +54,7 @@ KODIVER = float(xbmcaddon.Addon('xbmc.addon').getAddonInfo('version')[:4])
 
 _settings_cache = {}
 _directory_items = []
+current_play_context = {}
 
 MIN_DURATION_MINUTES = (0, 5, 10, 15, 20, 30, 45, 60)
 MIN_DURATION_LABELS = ('Off', '5+ min', '10+ min', '15+ min', '20+ min', '30+ min', '45+ min', '60+ min')

@@ -1,3 +1,8 @@
+[B]Version 1.1.217[/B]
+- Main Menu: Added "Recently Played" queue (last 100 played videos, deduplicated, most recent first) right after Sites and Favourite Videos
+- Favorites: Only show category folders when "Sort by: category, in folders" is selected
+- Favorites: Default category folders to alphabetical (A-Z) and added "Sort categories by" option (Name A-Z / Most favorites)
+
 [B]Version 1.1.216[/B]
 - Browsing: Added universal Minimum Video Length filter (Off / 5+ / 10+ / 15+ / 20+ / 30+ / 45+ / 60+ min) on Main Menu, context menu, and Settings across all 172 sites
 - Sorting: Added Most Recent / Most Viewed / Top Rated sort controls at the top of MissAV, JavGuru, Pornhub, XVideos, XHamster, SpankBang, Eporner, Porntrex, TXXX (16 sites), Pornhat (8 sites), T'nAflix, HQPorner, and XNXX

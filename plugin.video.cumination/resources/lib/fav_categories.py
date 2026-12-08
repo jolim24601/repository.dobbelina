@@ -636,8 +636,11 @@ def quick_tag_from_title(favoritesdb, url, name):
     return tags
 
 
-def get_category_counts(favoritesdb, custom_sites_enabled=False):
-    """Return (categories: list[(category, count)], uncategorized_count: int)."""
+def get_category_counts(favoritesdb, custom_sites_enabled=False, sort_by="name"):
+    """Return (categories: list[(category, count)], uncategorized_count: int).
+
+    sort_by: 'name' (A-Z, default) or 'count' (most favorites first).
+    """
     ensure_tables(favoritesdb)
     conn = sqlite3.connect(favoritesdb)
     conn.text_factory = str
@@ -651,6 +654,11 @@ def get_category_counts(favoritesdb, custom_sites_enabled=False):
         else:
             vis_filter = "f.mode NOT LIKE 'custom_%'"
 
+        if sort_by == "count":
+            order_clause = "cnt DESC, fc.category COLLATE NOCASE ASC"
+        else:
+            order_clause = "fc.category COLLATE NOCASE ASC"
+
         c.execute(
             """
             SELECT fc.category, COUNT(DISTINCT f.url) AS cnt
@@ -658,8 +666,8 @@ def get_category_counts(favoritesdb, custom_sites_enabled=False):
             JOIN favorites f ON f.url = fc.url
             WHERE {}
             GROUP BY fc.category
-            ORDER BY cnt DESC, fc.category COLLATE NOCASE ASC
-            """.format(vis_filter)
+            ORDER BY {}
+            """.format(vis_filter, order_clause)
         )
         categories = c.fetchall()
 

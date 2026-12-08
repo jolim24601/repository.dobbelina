@@ -692,6 +692,19 @@ def playvid(videourl, name, download=None, subtitle=None, IA_check='check'):
     else:
         iconimage = xbmc.getInfoImage("ListItem.Thumb")
         subject = xbmc.getInfoLabel("ListItem.Plot")
+        try:
+            from resources.lib import basics as _basics
+            from resources.lib import favorites as _favorites
+            ctx = _basics.current_play_context
+            if ctx.get('url') and ctx.get('mode'):
+                _favorites.record_recently_played(
+                    ctx['url'],
+                    ctx['mode'],
+                    ctx.get('name') or name,
+                    iconimage,
+                )
+        except Exception:
+            pass
         listitem = xbmcgui.ListItem(name)
         listitem.setArt({'thumb': iconimage, 'icon': "DefaultVideo.png", 'poster': iconimage})
         if KODIVER > 19.8:
