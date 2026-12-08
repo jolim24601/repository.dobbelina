@@ -28,6 +28,7 @@ from resources.lib import basics
 from resources.lib.url_dispatcher import URL_Dispatcher
 from resources.lib import utils
 from resources.lib import favorites
+from resources.lib import multi_search
 from resources.lib import pin
 from resources.lib import site_loader
 from resources.lib.adultsite import AdultSite
@@ -52,6 +53,8 @@ def INDEX():
                            basics.cum_image('cum-favorites.png'), '', list_avail=False)
     url_dispatcher.add_dir('[COLOR white]Recently Played[/COLOR]', '1', 'favorites.ListRecent',
                            basics.cum_image('cum-player.png'), '', list_avail=False)
+    url_dispatcher.add_dir('[COLOR white]Multi-Site Search[/COLOR]', '', 'multisearch.Main',
+                           basics.cum_image('cum-search.png'), '', list_avail=False)
     url_dispatcher.add_dir(
         '[COLOR deepskyblue]Min video length:[/COLOR] [COLOR orange]{}[/COLOR]'.format(basics.get_min_duration_label()),
         '',

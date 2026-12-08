@@ -26,7 +26,7 @@ _ALL_SITES_LOADED = False
 _CUSTOM_SITES_LOADED = False
 
 _CLEAN_TITLE_RE = re.compile(r"[\]](.*?)[\[]/")
-_BUILTIN_PREFIXES = frozenset(("main", "favorites", "utils", "pin"))
+_BUILTIN_PREFIXES = frozenset(("main", "favorites", "utils", "pin", "multisearch"))
 
 
 class SiteInfo(object):

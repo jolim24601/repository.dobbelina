@@ -733,6 +733,9 @@ def downloadVideo(url, name):
 
 
 def notify(header=None, msg='', duration=5000, icon=None):
+    from resources.lib import basics as _basics
+    if _basics.is_capturing():
+        return
     if header is None:
         header = 'Cumination'
     if icon is None:

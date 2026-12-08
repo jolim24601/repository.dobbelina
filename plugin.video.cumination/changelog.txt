@@ -1,3 +1,6 @@
+[B]Version 1.1.221[/B]
+- Main Menu: Added parallel "Multi-Site Search" across 12 major sites (PornHub, xVideos, xHamster, SpankBang, Eporner, PornTrex, XNXX, T'nAflix, HQPorner, TXXX, MissAV, JavGuru) with customizable site selection and interleaved results
+
 [B]Version 1.1.220[/B]
 - Playback: Auto-pick best quality and hoster with zero popups during double-tap Next/Previous skip (normal clicks still ask when configured)
 - Playback: Automatically skip over broken/unresolvable links (up to 5 tries) when double-tapping Next/Previous

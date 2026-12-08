@@ -1,6 +1,7 @@
 import os.path
 import re
 import sqlite3
+import threading
 import six
 from six.moves import urllib_parse
 import shutil
@@ -59,6 +60,23 @@ _queue_items = []
 current_play_context = {}
 silent_skip = False
 skip_played = False
+_capture_tls = threading.local()
+
+
+def start_capture():
+    items = []
+    _capture_tls.items = items
+    return items
+
+
+def stop_capture():
+    items = getattr(_capture_tls, 'items', None)
+    _capture_tls.items = None
+    return items if items is not None else []
+
+
+def is_capturing():
+    return getattr(_capture_tls, 'items', None) is not None
 
 MIN_DURATION_MINUTES = (0, 5, 10, 15, 20, 30, 45, 60)
 MIN_DURATION_LABELS = ('Off', '5+ min', '10+ min', '15+ min', '20+ min', '30+ min', '45+ min', '60+ min')
@@ -146,6 +164,8 @@ def cum_image(filename, custom=False):
 
 
 def eod(handle=addon_handle, cache=True):
+    if is_capturing():
+        return
     if _queue_items:
         try:
             from resources.lib import play_queue
@@ -172,6 +192,8 @@ def eod(handle=addon_handle, cache=True):
 
 
 def addImgLink(name, url, mode):
+    if is_capturing():
+        return True
     u = (sys.argv[0]
          + "?url=" + urllib_parse.quote_plus(url)
          + "&mode=" + str(mode)
@@ -185,6 +207,21 @@ def addImgLink(name, url, mode):
 
 
 def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noDownload=False, contextm=None, fanart=None, duration='', quality=''):
+    if is_capturing():
+        if url and mode:
+            _capture_tls.items.append({
+                'name': name,
+                'url': url,
+                'mode': str(mode),
+                'iconimage': iconimage or '',
+                'desc': desc or '',
+                'stream': stream,
+                'noDownload': noDownload,
+                'fanart': fanart,
+                'duration': duration or '',
+                'quality': quality or '',
+            })
+        return True
     contextMenuItems = []
     favtext = "Remove from" if fav == 'del' else "Add to"  # fav == 'add' or 'del'
     dname = desc == name
@@ -385,6 +422,8 @@ def get_resolution(quality):
 
 def addDir(name, url, mode, iconimage=None, page=None, channel=None, section=None, keyword='', Folder=True, about=None,
            custom=False, list_avail=True, listitem_id=None, custom_list=False, contextm=None, desc=''):
+    if is_capturing():
+        return True
     u = (sys.argv[0]
          + "?url=" + urllib_parse.quote_plus(url)
          + "&mode=" + str(mode)
