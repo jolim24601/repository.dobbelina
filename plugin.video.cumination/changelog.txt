@@ -1,3 +1,7 @@
+[B]Version 1.1.226[/B]
+- BlackedJAV: Added built-in MixDrop/mxdrop.sx stream unpacker + mixdrop.ag ResolveURL fallback (fixes "Could not find a supported link")
+- BlackedJAV: Auto-detect and load English .srt subtitles on membership video pages
+
 [B]Version 1.1.225[/B]
 - BlackedJAV: Automatically follow linked membership pages on premium/uncensored posts, clear cache after login, and support direct <video>/inline .mp4/.m3u8 players
 

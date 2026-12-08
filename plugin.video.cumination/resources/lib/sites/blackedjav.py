@@ -20,7 +20,7 @@ import html as html_module
 import re
 from six.moves import urllib_parse
 import xbmc
-from resources.lib import utils
+from resources.lib import jsunpack, utils
 from resources.lib.adultsite import AdultSite
 
 site = AdultSite(
@@ -33,6 +33,19 @@ site = AdultSite(
 
 LOGIN_URL = site.url + 'index.php/my-account/'
 AD_IFRAME_HOSTS = ('chaturbate.com', 'bongacams.com', 'stripchat.com', 'livejasmin.com', 'exoclick', 'juicyads', 'trafficjunky')
+MIXDROP_HOST_RE = re.compile(r'^https?://(?:www\.)?(?:mxdrop|mixdrop|m1xdrop)\.[^/]+/([ef]/[a-zA-Z0-9]+)', re.IGNORECASE)
+
+
+def _extract_entry_content(page_html):
+    m = re.search(
+        r'<div[^>]+class="[^"]*entry-content[^"]*"[^>]*>(.*?)(?:<div[^>]+class="[^"]*sharedaddy|<!--\s*\.entry-content\s*-->|<footer[^>]+class="[^"]*entry-footer)',
+        page_html,
+        re.DOTALL | re.IGNORECASE,
+    )
+    if m:
+        return m.group(1)
+    m2 = re.search(r'<div[^>]+class="[^"]*entry-content[^"]*"[^>]*>(.*)', page_html, re.DOTALL | re.IGNORECASE)
+    return m2.group(1) if m2 else page_html
 
 
 def _is_logged_in():
@@ -132,14 +145,7 @@ def _extract_login_nonce(login_html):
 
 def _extract_membership_url(video_html, current_url=''):
     """Find a linked membership/members-only video page inside entry-content."""
-    content_m = re.search(
-        r'<div[^>]+class="[^"]*entry-content[^"]*"[^>]*>(.*?)<div[^>]+class="[^"]*sharedaddy',
-        video_html,
-        re.DOTALL | re.IGNORECASE,
-    )
-    if not content_m:
-        content_m = re.search(r'<div[^>]+class="[^"]*entry-content[^"]*"[^>]*>(.*)', video_html, re.DOTALL | re.IGNORECASE)
-    scope = content_m.group(1) if content_m else video_html
+    scope = _extract_entry_content(video_html)
 
     excluded = ('/membership-levels', '/my-account', '/shop', '/category/', '/tag/', '?s=')
     cur_norm = _normalize_url(current_url).rstrip('/')
@@ -173,12 +179,81 @@ def _extract_membership_url(video_html, current_url=''):
     return None
 
 
+def _extract_subtitle_url(video_html):
+    scope = _extract_entry_content(video_html)
+    m = re.search(r'href=["\'](https?://[^"\']+\.(?:srt|vtt)(?:\?[^"\']*)?)["\']', scope, re.IGNORECASE)
+    return _normalize_url(m.group(1)) if m else None
+
+
+def _resolve_mixdrop_html(embed_html, embed_url):
+    """Unpack MixDrop embed HTML and extract the direct stream URL."""
+    if not embed_html:
+        return None
+    for packed_m in re.finditer(r'(eval\(function\(p,a,c,k,e,d\).*?\)\))', embed_html, re.DOTALL):
+        try:
+            unpacked = jsunpack.unpack(packed_m.group(1))
+        except Exception:
+            continue
+        for pat in (
+            r'MDCore\.wurl\s*=\s*["\']([^"\']+)["\']',
+            r'wurl\s*=\s*["\']([^"\']+)["\']',
+            r'vsrc\s*=\s*["\']([^"\']+)["\']',
+            r'["\'](//[^"\'\s]+\.(?:mp4|m3u8)[^"\'\s]*)["\']',
+        ):
+            m = re.search(pat, unpacked, re.IGNORECASE)
+            if m:
+                raw = m.group(1).replace('\\/', '/')
+                stream = 'https:' + raw if raw.startswith('//') else raw
+                if stream.lower().startswith(('http://', 'https://')):
+                    parsed = urllib_parse.urlparse(embed_url)
+                    ref = '{0}://{1}/'.format(parsed.scheme or 'https', parsed.netloc)
+                    return '{0}|Referer={1}&Origin={2}&User-Agent={3}'.format(
+                        stream, ref, ref.rstrip('/'), utils.USER_AGENT
+                    )
+    return None
+
+
+def _resolve_mixdrop(embed_url):
+    """Fetch and unpack a MixDrop/mxdrop embed directly so new mirror domains always work."""
+    try:
+        embed_html = utils._getHtml(embed_url, site.url)
+    except Exception:
+        return None
+    # Follow JS redirect if MixDrop bounces to a mirror domain
+    redir = re.search(r'window\.location\s*=\s*["\']([^"\']+)["\']', embed_html or '', re.IGNORECASE)
+    if redir:
+        next_url = _normalize_url(redir.group(1))
+        if next_url.startswith('/'):
+            parsed = urllib_parse.urlparse(embed_url)
+            next_url = '{0}://{1}{2}'.format(parsed.scheme or 'https', parsed.netloc, next_url)
+        try:
+            embed_url = next_url
+            embed_html = utils._getHtml(embed_url, site.url)
+        except Exception:
+            return None
+    return _resolve_mixdrop_html(embed_html, embed_url)
+
+
+def _expand_resolveurl_mirrors(iframe_urls):
+    """Keep original iframe URLs plus known ResolveURL-compatible MixDrop aliases."""
+    out = []
+    seen = set()
+    for u in iframe_urls:
+        if u not in seen:
+            seen.add(u)
+            out.append(u)
+        m = MIXDROP_HOST_RE.match(u)
+        if m:
+            alias = 'https://mixdrop.ag/' + m.group(1)
+            if alias not in seen:
+                seen.add(alias)
+                out.append(alias)
+    return out
+
+
 def _extract_stream_sources(video_html):
     """Extract embedded stream iframes and direct media URLs from a video post."""
-    content_m = re.search(r'<div[^>]+class="[^"]*entry-content[^"]*"[^>]*>(.*?)<div[^>]+class="[^"]*sharedaddy', video_html, re.DOTALL | re.IGNORECASE)
-    if not content_m:
-        content_m = re.search(r'<div[^>]+class="[^"]*entry-content[^"]*"[^>]*>(.*)', video_html, re.DOTALL | re.IGNORECASE)
-    scope = content_m.group(1) if content_m else video_html
+    scope = _extract_entry_content(video_html)
 
     direct_urls = []
     iframe_urls = []
@@ -433,12 +508,32 @@ def Playvid(url, name, download=None):
                 utils.notify('BlackedJAV', 'Membership login required — use Login in BlackedJAV menu')
                 return
 
+    subtitle_url = _extract_subtitle_url(videohtml)
+
     if direct_urls:
         vp.progress.update(75, '[CR]Playing direct link[CR]')
-        vp.play_from_direct_link(direct_urls[0] + '|Referer=' + page_url + '&User-Agent=' + utils.USER_AGENT)
-    elif iframe_urls:
+        vp.progress.close()
+        utils.playvid(
+            direct_urls[0] + '|Referer=' + page_url + '&User-Agent=' + utils.USER_AGENT,
+            name,
+            download,
+            subtitle=subtitle_url,
+        )
+        return
+
+    if iframe_urls:
+        # Try direct MixDrop unpacking first (handles newer mxdrop.sx mirrors even if ResolveURL lags)
+        for iframe_url in iframe_urls:
+            if MIXDROP_HOST_RE.match(iframe_url):
+                vp.progress.update(65, '[CR]Resolving MixDrop stream[CR]')
+                resolved = _resolve_mixdrop(iframe_url)
+                if resolved:
+                    vp.progress.close()
+                    utils.playvid(resolved, name, download, subtitle=subtitle_url)
+                    return
+
         vp.progress.update(75, '[CR]Resolving embedded stream[CR]')
-        vp.play_from_link_list(iframe_urls)
+        vp.play_from_link_list(_expand_resolveurl_mirrors(iframe_urls))
     else:
         vp.progress.close()
         utils.notify('BlackedJAV', 'No playable video sources found on page')
