@@ -256,6 +256,10 @@ msgctxt "#30217"
 msgid "Restore auto-backup favourites"
 msgstr ""
 
+msgctxt "#30218"
+msgid "Sync favourite categories from sites"
+msgstr ""
+
 msgctxt "#30301"
 msgid "Enable custom sites"
 msgstr ""

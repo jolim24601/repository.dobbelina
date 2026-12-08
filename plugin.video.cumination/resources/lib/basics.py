@@ -251,6 +251,11 @@ def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noD
                                    + "&quality=" + urllib_parse.quote_plus(quality))
         contextMenuItems.append(('[COLOR hotpink]Move favorite to Bottom[/COLOR]', 'RunPlugin(' + favorite_move_to_bottom + ')'))
     contextMenuItems.append(('[COLOR hotpink]' + favtext + ' favorites[/COLOR]', 'RunPlugin(' + favorite + ')'))
+    if fav == 'del':
+        edit_cats_url = (sys.argv[0]
+                         + "?url=" + urllib_parse.quote_plus(url)
+                         + "&mode=favorites.edit_fav_categories")
+        contextMenuItems.append(('[COLOR deepskyblue]Edit categories...[/COLOR]', 'RunPlugin(' + edit_cats_url + ')'))
     if not noDownload:
         contextMenuItems.append(('[COLOR hotpink]Download Video[/COLOR]', 'RunPlugin(' + dwnld + ')'))
 

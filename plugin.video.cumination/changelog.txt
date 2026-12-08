@@ -1,3 +1,8 @@
+[B]Version 1.1.215[/B]
+- Favorites: Added automatic site-metadata category extraction (JSON-LD, OpenGraph tags, category links, meta keywords, title fallback)
+- Favorites: Added top category folders, "Browse all categories", "Sort by: category, in folders", "Sync categories from sites", and optional "Edit categories..." context menu
+- Favorites: Included categories in Backup/Restore and automatic cleanup
+
 [B]Version 1.1.214[/B]
 - Playback/Seeking: Fixed inputstream.adaptive bug that passed HTTP headers as URL stream_params on HLS streams
 - Playback/Seeking: Set explicit MIME types and disabled redundant HEAD content lookups on direct video streams

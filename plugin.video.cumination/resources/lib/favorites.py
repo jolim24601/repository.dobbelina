@@ -33,7 +33,7 @@ url_dispatcher = URL_Dispatcher('favorites')
 
 dialog = utils.dialog
 favoritesdb = basics.favoritesdb
-orders = {'random': 'RANDOM()', 'date added': 'ROWID DESC', 'name': 'NAME COLLATE NOCASE', 'site & date': 'MODE, ROWID DESC', 'site & name': 'MODE, DOMAIN, NAME COLLATE NOCASE', 'site & date, in folders': 'MODE, ROWID DESC', 'site & name, in folders': 'MODE, NAME COLLATE NOCASE'}
+orders = {'random': 'RANDOM()', 'date added': 'ROWID DESC', 'name': 'NAME COLLATE NOCASE', 'site & date': 'MODE, ROWID DESC', 'site & name': 'MODE, DOMAIN, NAME COLLATE NOCASE', 'site & date, in folders': 'MODE, ROWID DESC', 'site & name, in folders': 'MODE, NAME COLLATE NOCASE', 'category, in folders': 'ROWID DESC'}
 
 
 def _init_db():
@@ -45,6 +45,11 @@ def _init_db():
         c.executescript("CREATE TABLE IF NOT EXISTS custom_sites (author, name, title, url, image, about, version, installed_at, enabled, module_file);")
         c.executescript("CREATE TABLE IF NOT EXISTS custom_lists (name);")
         c.executescript("CREATE TABLE IF NOT EXISTS custom_listitems (name, url, mode, image, list_id);")
+        c.executescript(
+            "CREATE TABLE IF NOT EXISTS favorite_categories (url TEXT NOT NULL, category TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'auto', PRIMARY KEY (url, category));"
+            "CREATE INDEX IF NOT EXISTS idx_fav_cat_category ON favorite_categories (category);"
+            "CREATE TABLE IF NOT EXISTS favorite_meta_sync (url TEXT PRIMARY KEY, status TEXT NOT NULL, synced_at TEXT NOT NULL);"
+        )
 
         c.execute('PRAGMA table_info(favorites);')
         res = c.fetchall()
@@ -52,7 +57,7 @@ def _init_db():
             c.execute("ALTER TABLE favorites ADD COLUMN duration")
             c.execute("ALTER TABLE favorites ADD COLUMN quality")
         conn.commit()
-        basics.addon.setSetting('fav_db_schema', '2')
+        basics.addon.setSetting('fav_db_schema', '3')
         basics.clear_settings_cache()
     except Exception:
         pass
@@ -60,7 +65,7 @@ def _init_db():
         conn.close()
 
 
-if not os.path.isfile(favoritesdb) or basics.get_setting('fav_db_schema') != '2':
+if not os.path.isfile(favoritesdb) or basics.get_setting('fav_db_schema') != '3':
     _init_db()
 
 
@@ -105,9 +110,13 @@ def List(url=1):
     offset = (page - 1) * items_per_page
 
     favorder = basics.get_setting("favorder") or 'date added'
+    if favorder not in orders:
+        favorder = 'date added'
+    custom_sites_enabled = basics.get_setting('custom_sites') == 'true'
     if page == 1:
         basics.addDir('[COLOR red]Refresh images[/COLOR]', '', 'favorites.Refresh_images', '', Folder=False)
         basics.addDir('[COLOR yellow]Clean broken favorites[/COLOR]', '', 'favorites.clean_broken_favorites', '', Folder=False)
+        basics.addDir('[COLOR deepskyblue]Sync categories from sites[/COLOR]', '', 'favorites.sync_categories', '', Folder=False)
         basics.addDir('[COLOR violet]Sort by: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(favorder), '', 'favorites.Favorder', '', Folder=False)
         if basics.get_setting("chaturbate") == "true":
             site_loader.load_clean_sites()
@@ -115,6 +124,29 @@ def List(url=1):
                 f(False)
 
     adultsites = site_loader.get_all_site_infos()
+
+    if favorder == 'category, in folders':
+        _render_category_folders(page, items_per_page, offset, custom_sites_enabled)
+        return
+
+    if page == 1 and 'folders' not in favorder:
+        from resources.lib import fav_categories
+        cats, uncat_count = fav_categories.get_category_counts(favoritesdb, custom_sites_enabled)
+        if cats:
+            basics.addDir(
+                '[COLOR hotpink]Browse all categories[/COLOR] [COLOR thistle][{} categories][/COLOR]'.format(len(cats)),
+                '1',
+                'favorites.FavCategories',
+                basics.cum_image('cum-cat.png'),
+            )
+            top_cats = [c_item for c_item in cats if c_item[1] >= 2][:6] or cats[:5]
+            for cat_name, cnt in top_cats:
+                basics.addDir(
+                    '[COLOR deepskyblue]{}[/COLOR] [COLOR thistle][{} favorites][/COLOR]'.format(cat_name, cnt),
+                    cat_name,
+                    'favorites.FavListCategory',
+                    basics.cum_image('cum-cat.png'),
+                )
 
     conn = sqlite3.connect(favoritesdb)
     conn.text_factory = str
@@ -187,6 +219,219 @@ ELSE mode END domain FROM favorites ORDER BY rowid;"""
         conn.close()
         utils.notify('No Favorites', 'No Favorites found')
         return
+
+
+def _render_category_folders(page, items_per_page, offset, custom_sites_enabled):
+    from resources.lib import fav_categories
+
+    cats, uncat_count = fav_categories.get_category_counts(favoritesdb, custom_sites_enabled)
+    entries = list(cats)
+    if uncat_count > 0:
+        entries.append(('__uncategorized__', uncat_count))
+
+    if not entries:
+        utils.notify('No Categories', 'Run "Sync categories from sites" to categorize your favorites')
+        utils.eod(utils.addon_handle)
+        return
+
+    for cat_name, cnt in entries[offset:offset + items_per_page]:
+        if cat_name == '__uncategorized__':
+            label = '[COLOR gray]Uncategorized[/COLOR] [COLOR thistle][{} favorites][/COLOR]'.format(cnt)
+        else:
+            label = '[COLOR deepskyblue]{}[/COLOR] [COLOR thistle][{} favorites][/COLOR]'.format(cat_name, cnt)
+        basics.addDir(label, cat_name, 'favorites.FavListCategory', basics.cum_image('cum-cat.png'))
+
+    pages = (len(entries) - 1) // items_per_page + 1
+    if len(entries) > offset + items_per_page:
+        basics.addDir(
+            '[COLOR orange]Next Page ({}/{})[/COLOR]'.format(page + 1, pages),
+            str(page + 1),
+            'favorites.FavCategories',
+            '',
+        )
+    utils.eod(utils.addon_handle)
+
+
+@url_dispatcher.register()
+def FavCategories(url=1):
+    page = int(url) if url else 1
+    items_per_page = basics.get_setting("item.limit")
+    items_per_page = 1000000 if items_per_page in ('0', '') else int(items_per_page)
+    offset = (page - 1) * items_per_page
+    custom_sites_enabled = basics.get_setting('custom_sites') == 'true'
+    if page == 1:
+        basics.addDir('[COLOR deepskyblue]Sync categories from sites[/COLOR]', '', 'favorites.sync_categories', '', Folder=False)
+    _render_category_folders(page, items_per_page, offset, custom_sites_enabled)
+
+
+@url_dispatcher.register()
+def FavListCategory(url, page=1):
+    from resources.lib import fav_categories
+
+    page = int(page) if page else 1
+    items_per_page = basics.get_setting("item.limit")
+    items_per_page = 1000000 if items_per_page in ('0', '') else int(items_per_page)
+    offset = (page - 1) * items_per_page
+    custom_sites_enabled = basics.get_setting('custom_sites') == 'true'
+    adultsites = site_loader.get_all_site_infos()
+
+    fav_categories.ensure_tables(favoritesdb)
+    conn = sqlite3.connect(favoritesdb)
+    conn.text_factory = str
+    c = conn.cursor()
+    try:
+        c.executescript(
+            """CREATE VIEW IF NOT EXISTS __favorites AS SELECT rowid, name, url, mode, image, duration, quality,
+CASE WHEN url like 'http%' THEN CASE mode WHEN 'sxyprn.Playvid' THEN 'sxyprn.com' ELSE substr(substr(url, instr(url, '//') + 2, 100),0,instr(substr(url, instr(url, '//') + 2, 100), '/')) END
+ELSE mode END domain FROM favorites ORDER BY rowid;"""
+        )
+        if custom_sites_enabled:
+            vis_filter = (
+                "substr(f.mode, 1, instr(f.mode, '.') - 1) NOT IN "
+                "(SELECT 'custom_' || cs.name || '_by_' || cs.author FROM custom_sites cs WHERE IFNULL(cs.enabled, 1) != 1)"
+            )
+        else:
+            vis_filter = "f.mode NOT LIKE 'custom_%'"
+
+        if url == '__uncategorized__':
+            count_sql = (
+                "SELECT COUNT(*) FROM __favorites f WHERE {} "
+                "AND NOT EXISTS (SELECT 1 FROM favorite_categories fc WHERE fc.url = f.url)"
+            ).format(vis_filter)
+            rows_sql = (
+                "SELECT f.domain, f.name, f.url, f.mode, f.image, f.duration, f.quality "
+                "FROM __favorites f WHERE {} "
+                "AND NOT EXISTS (SELECT 1 FROM favorite_categories fc WHERE fc.url = f.url) "
+                "ORDER BY f.rowid DESC LIMIT ? OFFSET ?"
+            ).format(vis_filter)
+            c.execute(count_sql)
+            total_items = c.fetchone()[0]
+            c.execute(rows_sql, (items_per_page, offset))
+        else:
+            count_sql = (
+                "SELECT COUNT(DISTINCT f.url) FROM __favorites f "
+                "JOIN favorite_categories fc ON fc.url = f.url "
+                "WHERE fc.category = ? AND {}"
+            ).format(vis_filter)
+            rows_sql = (
+                "SELECT f.domain, f.name, f.url, f.mode, f.image, f.duration, f.quality "
+                "FROM __favorites f JOIN favorite_categories fc ON fc.url = f.url "
+                "WHERE fc.category = ? AND {} "
+                "ORDER BY f.rowid DESC LIMIT ? OFFSET ?"
+            ).format(vis_filter)
+            c.execute(count_sql, (url,))
+            total_items = c.fetchone()[0]
+            c.execute(rows_sql, (url, items_per_page, offset))
+
+        for (domain, name, vid_url, mode, img, duration, quality) in c.fetchall():
+            duration = '' if duration is None else duration
+            quality = '' if quality is None else quality
+            site = mode.split('.')[0]
+            sitename = get_site_name(site, domain, adultsites)
+            display_name = '[COLOR hotpink][{}][/COLOR] {}'.format(sitename, name)
+            basics.addDownLink(display_name, vid_url, mode, img, desc='', stream='', fav='del', duration=duration, quality=quality)
+
+        pages = (total_items - 1) // items_per_page + 1 if total_items else 1
+        if total_items > offset + items_per_page:
+            basics.addDir(
+                '[COLOR orange]Next Page ({}/{})[/COLOR]'.format(page + 1, pages),
+                url,
+                'favorites.FavListCategory',
+                '',
+                page=page + 1,
+            )
+        conn.close()
+        utils.eod(utils.addon_handle)
+    except Exception:
+        conn.close()
+        utils.notify('No Favorites', 'No Favorites found in this category')
+        return
+
+
+@url_dispatcher.register()
+def sync_categories():
+    from resources.lib import fav_categories
+
+    sites_by_name = {s.name: s for s in site_loader.get_all_site_infos()}
+    fav_categories.ensure_tables(favoritesdb)
+
+    conn = sqlite3.connect(favoritesdb)
+    c = conn.cursor()
+    c.execute("SELECT COUNT(*) FROM favorites")
+    total_favs = c.fetchone()[0]
+    c.execute("SELECT COUNT(*) FROM favorites f WHERE NOT EXISTS (SELECT 1 FROM favorite_meta_sync s WHERE s.url = f.url)")
+    unsynced = c.fetchone()[0]
+    conn.close()
+
+    if total_favs == 0:
+        utils.notify('Favorites empty', 'No favorites to categorize')
+        return
+
+    resync_all = False
+    if unsynced == 0:
+        if not utils.dialog.yesno(
+            'Categories up to date',
+            'All {} favorites are already synced.[CR]Re-fetch categories for all favorites?'.format(total_favs),
+        ):
+            return
+        resync_all = True
+
+    progress = utils.progress
+    progress.create('Syncing categories', 'Fetching video metadata from sites...')
+
+    def on_progress(synced, total, cat_count):
+        pct = int((synced * 100) / total) if total else 100
+        progress.update(
+            pct,
+            'Synced {0} / {1} favorites... Found {2} categories'.format(synced, total, cat_count),
+        )
+
+    try:
+        report = fav_categories.sync_favorite_categories(
+            favoritesdb=favoritesdb,
+            sites_by_name=sites_by_name,
+            resync_all=resync_all,
+            user_agent=utils.USER_AGENT,
+            progress_cb=on_progress,
+            is_canceled_cb=progress.iscanceled,
+        )
+    finally:
+        progress.close()
+
+    if report['synced'] > 0:
+        xbmc.executebuiltin('Container.Refresh')
+    utils.textBox('Category Sync Report', fav_categories.format_sync_report(report))
+
+
+@url_dispatcher.register()
+def edit_fav_categories(url):
+    from resources.lib import fav_categories
+
+    current = fav_categories.get_categories_for_url(favoritesdb, url)
+    all_cats, _ = fav_categories.get_category_counts(
+        favoritesdb,
+        basics.get_setting('custom_sites') == 'true',
+    )
+    options = [cat for cat, _ in all_cats]
+    for cat in current:
+        if cat not in options:
+            options.append(cat)
+    options.append('+ Add new category...')
+
+    preselected = [i for i, cat in enumerate(options) if cat in current]
+    chosen = utils.dialog.multiselect('Select categories for favorite', options, preselect=preselected)
+    if chosen is None:
+        return
+
+    new_cats = [options[i] for i in chosen if options[i] != '+ Add new category...']
+    if (len(options) - 1) in chosen:
+        typed = utils._get_keyboard(heading='Enter new category name')
+        if typed and typed.strip():
+            new_cats.append(typed.strip())
+
+    fav_categories.set_categories_for_url(favoritesdb, url, new_cats)
+    utils.notify('Categories updated', ', '.join(new_cats) if new_cats else 'Uncategorized')
+    xbmc.executebuiltin('Container.Refresh')
 
 
 def get_site_name(site, domain, adultsites):
@@ -320,6 +565,11 @@ def addFav(mode, name, url, img, duration, quality):
     c.execute("INSERT INTO favorites VALUES (?,?,?,?,?,?)", (name, url, mode, img, duration, quality))
     conn.commit()
     conn.close()
+    try:
+        from resources.lib import fav_categories
+        fav_categories.quick_tag_from_title(favoritesdb, url, name)
+    except Exception:
+        pass
 
 
 def delFav(url):
@@ -327,6 +577,11 @@ def delFav(url):
     c = conn.cursor()
     conn.text_factory = str
     c.execute("DELETE FROM favorites WHERE url = ?", (url,))
+    try:
+        c.execute("DELETE FROM favorite_categories WHERE url = ?", (url,))
+        c.execute("DELETE FROM favorite_meta_sync WHERE url = ?", (url,))
+    except sqlite3.Error:
+        pass
     conn.commit()
     conn.close()
 
@@ -415,6 +670,11 @@ def clear_fav():
     conn = sqlite3.connect(favoritesdb)
     c = conn.cursor()
     c.execute("DELETE FROM favorites")
+    try:
+        c.execute("DELETE FROM favorite_categories")
+        c.execute("DELETE FROM favorite_meta_sync")
+    except sqlite3.Error:
+        pass
     conn.commit()
     conn.close()
     xbmc.executebuiltin('Container.Refresh')
@@ -431,11 +691,24 @@ def backup_fav():
     import json
     import datetime
     progress.update(25, "Reading database")
+    from resources.lib import fav_categories
+    cat_map = fav_categories.get_all_categories_map(favoritesdb)
     conn = sqlite3.connect(favoritesdb)
     conn.text_factory = str
     c = conn.cursor()
     c.execute("SELECT * FROM favorites")
-    favorites = [{"name": name, "url": url, "mode": mode, "img": img, "duration": duration, "quality": quality} for (name, url, mode, img, duration, quality) in c.fetchall()]
+    favorites = [
+        {
+            "name": name,
+            "url": url,
+            "mode": mode,
+            "img": img,
+            "duration": duration,
+            "quality": quality,
+            "categories": cat_map.get(url, []),
+        }
+        for (name, url, mode, img, duration, quality) in c.fetchall()
+    ]
     if not favorites:
         progress.close()
         utils.notify("Favorites empty", "No favorites to back up")
@@ -542,6 +815,13 @@ def _load_favorites_from_file(path):
             cols = [col[1] for col in c.fetchall()]
             if not cols or 'url' not in cols or 'mode' not in cols:
                 return None
+            c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='favorite_categories'")
+            has_cat_table = c.fetchone() is not None
+            cat_map = {}
+            if has_cat_table:
+                c.execute('SELECT url, category FROM favorite_categories')
+                for u, cat in c.fetchall():
+                    cat_map.setdefault(u, []).append(cat)
             if 'duration' in cols and 'quality' in cols:
                 c.execute('SELECT name, url, mode, image, duration, quality FROM favorites')
                 rows = c.fetchall()
@@ -553,6 +833,7 @@ def _load_favorites_from_file(path):
                         'img': r[3] or '',
                         'duration': r[4] or '',
                         'quality': r[5] or '',
+                        'categories': cat_map.get(r[1], []),
                     }
                     for r in rows
                 ]
@@ -567,6 +848,7 @@ def _load_favorites_from_file(path):
                         'img': r[3] or '',
                         'duration': '',
                         'quality': '',
+                        'categories': cat_map.get(r[1], []),
                     }
                     for r in rows
                 ]
@@ -636,6 +918,9 @@ def _restore_favorites_from_path(path):
             duration = favorite["duration"] if "duration" in favorite.keys() else ""
             quality = favorite["quality"] if "quality" in favorite.keys() else ""
             addFav(favorite["mode"], favorite["name"], favorite["url"], favorite["img"], duration, quality)
+            if favorite.get("categories"):
+                from resources.lib import fav_categories
+                fav_categories.set_categories_for_url(favoritesdb, favorite["url"], favorite["categories"])
             added += 1
     xbmc.executebuiltin('Container.Refresh')
     utils.dialog.ok("Restore complete",

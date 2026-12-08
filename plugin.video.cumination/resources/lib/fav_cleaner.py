@@ -286,12 +286,13 @@ def load_favorites(favoritesdb):
     return rows, custom_sites
 
 
-def save_auto_backup(rows, backup_dir, max_backups=MAX_AUTO_BACKUPS):
+def save_auto_backup(rows, backup_dir, max_backups=MAX_AUTO_BACKUPS, categories_map=None):
     """Save an uncompressed JSON backup of all favorites before deleting anything."""
     os.makedirs(backup_dir, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     filename = "cumination-favorites_pre-clean_{}.bak".format(stamp)
     backup_path = os.path.join(backup_dir, filename)
+    cat_map = categories_map or {}
 
     data = [
         {
@@ -301,6 +302,7 @@ def save_auto_backup(rows, backup_dir, max_backups=MAX_AUTO_BACKUPS):
             "img": r["image"],
             "duration": r["duration"],
             "quality": r["quality"],
+            "categories": cat_map.get(r["url"], []),
         }
         for r in rows
     ]
@@ -333,8 +335,17 @@ def delete_favorites_by_rowids(favoritesdb, rowids):
     conn = sqlite3.connect(favoritesdb)
     c = conn.cursor()
     placeholders = ",".join("?" for _ in rowids)
+    c.execute("SELECT url FROM favorites WHERE rowid IN ({})".format(placeholders), tuple(rowids))
+    urls = [r[0] for r in c.fetchall()]
     c.execute("DELETE FROM favorites WHERE rowid IN ({})".format(placeholders), tuple(rowids))
     deleted = c.rowcount
+    if urls:
+        u_placeholders = ",".join("?" for _ in urls)
+        try:
+            c.execute("DELETE FROM favorite_categories WHERE url IN ({})".format(u_placeholders), tuple(urls))
+            c.execute("DELETE FROM favorite_meta_sync WHERE url IN ({})".format(u_placeholders), tuple(urls))
+        except sqlite3.Error:
+            pass
     conn.commit()
     conn.close()
     return deleted
@@ -429,7 +440,13 @@ def scan_and_clean_favorites(
         return report
 
     if dead_results:
-        report["backup_path"] = save_auto_backup(rows, backup_dir)
+        cat_map = {}
+        try:
+            from resources.lib import fav_categories
+            cat_map = fav_categories.get_all_categories_map(favoritesdb)
+        except Exception:
+            pass
+        report["backup_path"] = save_auto_backup(rows, backup_dir, categories_map=cat_map)
         rowids = [res["row"]["rowid"] for res in dead_results]
         delete_favorites_by_rowids(favoritesdb, rowids)
         report["removed"] = dead_results
