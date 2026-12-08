@@ -29,31 +29,19 @@ from resources.lib.url_dispatcher import URL_Dispatcher
 from resources.lib import utils
 from resources.lib import favorites
 from resources.lib import pin
+from resources.lib import site_loader
 from resources.lib.adultsite import AdultSite
-from resources.lib.sites import *  # noqa
 
 socket.setdefaulttimeout(60)
 
 addon = basics.addon
-content = 'movies' if addon.getSetting('content') == '0' else 'videos'
+content = 'movies' if basics.get_setting('content') == '0' else 'videos'
 xbmcplugin.setContent(basics.addon_handle, content)
-addon = xbmcaddon.Addon()
 TRANSLATEPATH = xbmcvfs.translatePath if six.PY3 else xbmc.translatePath
 progress = utils.progress
 dialog = utils.dialog
 
 url_dispatcher = URL_Dispatcher('main')
-
-if addon.getSetting('custom_sites') == 'true':
-    sys.path.append(basics.customSitesDir)
-    for module_name in favorites.enabled_custom_sites():
-        try:
-            importlib.import_module(module_name)
-        except Exception as e:
-            utils.kodilog('{0} {1}: {2}'.format(utils.i18n('err_custom'), module_name, e))
-            favorites.disable_custom_site_by_module(module_name)
-            title = favorites.get_custom_site_title_by_module(module_name)
-            utils.textBox(utils.i18n('disable_custom'), '{0}:[CR]{1}'.format(utils.i18n('custom_msg'), title))
 
 
 @url_dispatcher.register()
@@ -83,7 +71,7 @@ def site_list():
     custom_listitems_dict = {}
     for x in custom_listitems:
         custom_listitems_dict[x[0]] = x[1]
-    for x in sorted(AdultSite.get_sites(), key=lambda y: y.get_clean_title().lower(), reverse=False):
+    for x in sorted(site_loader.get_all_site_infos(), key=lambda y: y.get_clean_title().lower(), reverse=False):
         if x.custom:
             utils.kodilog('{0}: {1}'.format(utils.i18n('list_custom'), x.title), xbmc.LOGDEBUG)
         title = x.title
@@ -161,10 +149,12 @@ def process_queries(argv):
         argv = sys.argv
     queries = utils.parse_query(argv[2])
     mode = queries.get('mode', None)
+    site_loader.ensure_mode_loaded(mode)
     widget = bool(queries.get('widget', ''))
-    if widget:
+    if widget and mode:
         ins = AdultSite.get_site_by_name(mode.split('.')[0])
-        ins.widget = True
+        if ins:
+            ins.widget = True
     url_dispatcher.dispatch(mode, queries)
 
 

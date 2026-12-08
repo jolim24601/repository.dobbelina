@@ -51,6 +51,21 @@ if not os.path.exists(tempDir):
 
 KODIVER = float(xbmcaddon.Addon('xbmc.addon').getAddonInfo('version')[:4])
 
+_settings_cache = {}
+_directory_items = []
+
+
+def get_setting(key):
+    val = _settings_cache.get(key)
+    if val is None:
+        val = addon.getSetting(key)
+        _settings_cache[key] = val
+    return val
+
+
+def clear_settings_cache():
+    _settings_cache.clear()
+
 
 def cum_image(filename, custom=False):
     if filename.startswith('http'):
@@ -61,11 +76,14 @@ def cum_image(filename, custom=False):
 
 
 def eod(handle=addon_handle, cache=True):
+    if _directory_items:
+        xbmcplugin.addDirectoryItems(handle, _directory_items, len(_directory_items))
+        del _directory_items[:]
     viewtype = None
-    if addon.getSetting('customview') == 'true':
+    if get_setting('customview') == 'true':
         skin = xbmc.getSkinDir().lower()
         viewtype = 55 if 'estuary' in skin else 50
-        setview = addon.getSetting('setview')
+        setview = get_setting('setview')
         if ';' in setview:
             currentskin, viewno = setview.split(';')
             if currentskin == skin:
@@ -85,8 +103,8 @@ def addImgLink(name, url, mode):
     if KODIVER < 19.8:
         liz.setInfo(type='pictures', infoLabels={'title': name})
     liz.setArt({'thumb': url, 'icon': url, 'poster': url})
-    ok = xbmcplugin.addDirectoryItem(handle=addon_handle, url=u, listitem=liz, isFolder=False)
-    return ok
+    _directory_items.append((u, liz, False))
+    return True
 
 
 def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noDownload=False, contextm=None, fanart=None, duration='', quality=''):
@@ -114,8 +132,9 @@ def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noD
     ok = True
     if not iconimage:
         iconimage = cuminationicon
+    duration_in_name = get_setting('duration_in_name') == 'true'
     if duration:
-        if addon.getSetting('duration_in_name') == 'true':
+        if duration_in_name:
             duration = " [COLOR deeppink]" + duration + "[/COLOR]"
             name = name + duration if six.PY3 else (name.decode('utf-8') + duration).encode('utf-8')
         else:
@@ -136,7 +155,7 @@ def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noD
                 xbmc.log("@@@@Cumination: Duration format error: " + str(duration), xbmc.LOGERROR)
     width = None
     if quality:
-        if addon.getSetting('quality_in_name') == 'true':
+        if get_setting('quality_in_name') == 'true':
             quality = " [COLOR orange]" + quality + "[/COLOR]"
             name = name + quality if six.PY3 else (name.decode('utf-8') + quality).encode('utf-8')
         else:
@@ -149,7 +168,7 @@ def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noD
         vtag.setMediaType('movie')
         vtag.setTitle(name)
         vtag.setGenres(['Porn'])
-        if duration and addon.getSetting('duration_in_name') != 'true':
+        if duration and not duration_in_name:
             vtag.setDuration(secs)
         if desc:
             vtag.setPlot(desc)
@@ -159,7 +178,7 @@ def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noD
         else:
             vtag.addVideoStream(xbmc.VideoStreamDetail(codec='h264'))
     else:
-        if duration and addon.getSetting('duration_in_name') != 'true':
+        if duration and not duration_in_name:
             liz.setInfo(type="Video", infoLabels={"Duration": secs})
         if desc:
             liz.setInfo(type="Video", infoLabels={"Title": name, "plot": desc, "plotoutline": desc})
@@ -173,7 +192,7 @@ def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noD
 
     if not fanart:
         fanart = os.path.join(rootDir, 'fanart.jpg')
-        if addon.getSetting('posterfanart') == 'true':
+        if get_setting('posterfanart') == 'true':
             fanart = iconimage
 
     liz.setArt({'thumb': iconimage, 'icon': "DefaultVideo.png", 'poster': iconimage, 'fanart': fanart})
@@ -189,7 +208,7 @@ def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noD
         else:
             if isinstance(contextm, tuple):
                 contextMenuItems.append(contextm)
-    favorder = addon.getSetting("favorder") or 'date added'
+    favorder = get_setting("favorder") or 'date added'
     if fav == 'del' and favorder == 'date added':
         favorite_move_to_top = (sys.argv[0]
                                 + "?url=" + urllib_parse.quote_plus(url)
@@ -249,8 +268,8 @@ def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noD
     contextMenuItems.append(
         ('[COLOR hotpink]Set this view as default[/COLOR]', 'RunPlugin(' + setview + ')'))
     liz.addContextMenuItems(contextMenuItems, replaceItems=False)
-    ok = xbmcplugin.addDirectoryItem(handle=addon_handle, url=u, listitem=liz, isFolder=False)
-    return ok
+    _directory_items.append((u, liz, False))
+    return True
 
 
 def get_resolution(quality):
@@ -293,30 +312,10 @@ def addDir(name, url, mode, iconimage=None, page=None, channel=None, section=Non
     liz = xbmcgui.ListItem(name)
     fanart = os.path.join(rootDir, 'fanart.jpg')
     art = {'thumb': iconimage, 'icon': "DefaultFolder.png", 'fanart': fanart}
-    if addon.getSetting('posterfanart') == 'true':
+    if get_setting('posterfanart') == 'true':
         fanart = iconimage
         art.update({'poster': iconimage})
     liz.setArt(art)
-
-    # --- META DESCRIPTION SUPPORT ---
-    try:
-        from resources.lib.adultsite import AdultSite
-
-        site_name = str(mode).split('.')[0]
-        site = AdultSite.get_site_by_name(site_name)
-
-        if site and getattr(site, "extract_meta", False):
-            description = site.get_meta_description()
-            if description:
-                if KODIVER > 19.8:
-                    vtag = liz.getVideoInfoTag()
-                    vtag.setPlot(description)
-                    vtag.setPlotOutline(description)
-                else:
-                    liz.setInfo("Video", {"plot": description, "plotoutline": description})
-    except Exception:
-        pass
-    # --- END META DESCRIPTION SUPPORT ---
 
     if KODIVER > 19.8:
         vtag = liz.getVideoInfoTag()
@@ -418,16 +417,17 @@ def addDir(name, url, mode, iconimage=None, page=None, channel=None, section=Non
     contextMenuItems.append(
         ('[COLOR hotpink]Set this view as default[/COLOR]', 'RunPlugin(' + setview + ')'))
     liz.addContextMenuItems(contextMenuItems, replaceItems=False)
-    ok = xbmcplugin.addDirectoryItem(handle=addon_handle, url=u, listitem=liz, isFolder=Folder)
-    return ok
+    _directory_items.append((u, liz, Folder))
+    return True
 
 
 def searchDir(url, mode, page=None, alphabet=None):
+    keywords_sorted = get_setting('keywords_sorted') == 'true'
     if not alphabet:
         addDir('[COLOR hotpink]One time search[/COLOR]', url, 'utils.oneSearch', cum_image('cum-search.png'), page=page, channel=mode, Folder=False)
         addDir('[COLOR hotpink]Add Keyword[/COLOR]', url, 'utils.newSearch', cum_image('cum-search.png'), '', mode, Folder=False)
         addDir('[COLOR hotpink]Alphabetical[/COLOR]', url, 'utils.alphabeticalSearch', cum_image('cum-search.png'), '', mode)
-        if addon.getSetting('keywords_sorted') == 'true':
+        if keywords_sorted:
             addDir('[COLOR hotpink]Unsorted Keywords[/COLOR]', url, 'utils.setUnsorted', cum_image('cum-search.png'), '', mode, Folder=False)
         else:
             addDir('[COLOR hotpink]Sorted Keywords[/COLOR]', url, 'utils.setSorted', cum_image('cum-search.png'), '', mode, Folder=False)
@@ -438,7 +438,7 @@ def searchDir(url, mode, page=None, alphabet=None):
         if alphabet:
             c.execute("SELECT * FROM keywords WHERE keyword LIKE ? ORDER BY keyword ASC", (alphabet.lower() + '%', ))
         else:
-            if addon.getSetting('keywords_sorted') == 'true':
+            if keywords_sorted:
                 c.execute("SELECT * FROM keywords ORDER by keyword")
             else:
                 c.execute("SELECT * FROM keywords ORDER BY rowid DESC")

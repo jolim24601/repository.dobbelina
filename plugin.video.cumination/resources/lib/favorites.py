@@ -25,6 +25,7 @@ import six
 import re
 from resources.lib import basics
 from resources.lib import utils
+from resources.lib import site_loader
 from resources.lib.url_dispatcher import URL_Dispatcher
 from resources.lib.adultsite import AdultSite
 
@@ -34,25 +35,33 @@ dialog = utils.dialog
 favoritesdb = basics.favoritesdb
 orders = {'random': 'RANDOM()', 'date added': 'ROWID DESC', 'name': 'NAME COLLATE NOCASE', 'site & date': 'MODE, ROWID DESC', 'site & name': 'MODE, DOMAIN, NAME COLLATE NOCASE', 'site & date, in folders': 'MODE, ROWID DESC', 'site & name, in folders': 'MODE, NAME COLLATE NOCASE'}
 
-conn = sqlite3.connect(favoritesdb)
-c = conn.cursor()
-try:
-    c.executescript("CREATE TABLE IF NOT EXISTS favorites (name, url, mode, image, duration, quality);")
-    c.executescript("CREATE TABLE IF NOT EXISTS keywords (keyword);")
-    c.executescript("CREATE TABLE IF NOT EXISTS custom_sites (author, name, title, url, image, about, version, installed_at, enabled, module_file);")
-    c.executescript("CREATE TABLE IF NOT EXISTS custom_lists (name);")
-    c.executescript("CREATE TABLE IF NOT EXISTS custom_listitems (name, url, mode, image, list_id);")
 
-    c.execute('PRAGMA table_info(favorites);')
-    res = c.fetchall()
-    if len(res) == 4:
-        addColumn = "ALTER TABLE favorites ADD COLUMN duration"
-        c.execute(addColumn)
-        addColumn = "ALTER TABLE favorites ADD COLUMN quality"
-        c.execute(addColumn)
-except:
-    pass
-conn.close()
+def _init_db():
+    conn = sqlite3.connect(favoritesdb)
+    c = conn.cursor()
+    try:
+        c.executescript("CREATE TABLE IF NOT EXISTS favorites (name, url, mode, image, duration, quality);")
+        c.executescript("CREATE TABLE IF NOT EXISTS keywords (keyword);")
+        c.executescript("CREATE TABLE IF NOT EXISTS custom_sites (author, name, title, url, image, about, version, installed_at, enabled, module_file);")
+        c.executescript("CREATE TABLE IF NOT EXISTS custom_lists (name);")
+        c.executescript("CREATE TABLE IF NOT EXISTS custom_listitems (name, url, mode, image, list_id);")
+
+        c.execute('PRAGMA table_info(favorites);')
+        res = c.fetchall()
+        if len(res) == 4:
+            c.execute("ALTER TABLE favorites ADD COLUMN duration")
+            c.execute("ALTER TABLE favorites ADD COLUMN quality")
+        conn.commit()
+        basics.addon.setSetting('fav_db_schema', '2')
+        basics.clear_settings_cache()
+    except Exception:
+        pass
+    finally:
+        conn.close()
+
+
+if not os.path.isfile(favoritesdb) or basics.get_setting('fav_db_schema') != '2':
+    _init_db()
 
 
 @url_dispatcher.register()
@@ -62,43 +71,50 @@ def Refresh_images():
     connfav = sqlite3.connect(favoritesdb)
     connfav.text_factory = str
     conn = sqlite3.connect(utils.TEXTURESDB)
-    c = connfav.cursor()
-    c.execute('SELECT * FROM favorites')
-    for (name, url, mode, img, duration, quality) in c.fetchall():
-        try:
-            with conn:
-                list = conn.execute("SELECT id, cachedurl FROM texture WHERE url = '{}';".format(img))
-                for row in list:
-                    conn.execute("DELETE FROM sizes WHERE idtexture LIKE '%s';" % row[0])
-                    try:
-                        os.remove(utils.TRANSLATEPATH("special://thumbnails/" + row[1]))
-                    except:
-                        pass
-                conn.execute("DELETE FROM texture WHERE url LIKE '%%%s%%';" % ".highwebmedia.com")
-        except:
-            pass
+    try:
+        c = connfav.cursor()
+        c.execute('SELECT image FROM favorites')
+        images = [row[0] for row in c.fetchall() if row[0]]
+        with conn:
+            for img in images:
+                try:
+                    rows = conn.execute("SELECT id, cachedurl FROM texture WHERE url = ?;", (img,)).fetchall()
+                    for row in rows:
+                        conn.execute("DELETE FROM sizes WHERE idtexture = ?;", (row[0],))
+                        try:
+                            os.remove(utils.TRANSLATEPATH("special://thumbnails/" + row[1]))
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            try:
+                conn.execute("DELETE FROM texture WHERE url LIKE ?;", ('%.highwebmedia.com%',))
+            except Exception:
+                pass
+    finally:
+        connfav.close()
+        conn.close()
     xbmc.executebuiltin('Container.Refresh')
 
 
 @url_dispatcher.register()
 def List(url=1):
     page = int(url)
-    items_per_page = utils.addon.getSetting("item.limit")
-    items_per_page = 1000000 if items_per_page == '0' else int(items_per_page)
+    items_per_page = basics.get_setting("item.limit")
+    items_per_page = 1000000 if items_per_page in ('0', '') else int(items_per_page)
     offset = (page - 1) * items_per_page
 
-    favorder = utils.addon.getSetting("favorder") or 'date added'
+    favorder = basics.get_setting("favorder") or 'date added'
     if page == 1:
         basics.addDir('[COLOR red]Refresh images[/COLOR]', '', 'favorites.Refresh_images', '', Folder=False)
         basics.addDir('[COLOR yellow]Clean broken favorites[/COLOR]', '', 'favorites.clean_broken_favorites', '', Folder=False)
         basics.addDir('[COLOR violet]Sort by: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(favorder), '', 'favorites.Favorder', '', Folder=False)
-        if utils.addon.getSetting("chaturbate") == "true":
+        if basics.get_setting("chaturbate") == "true":
+            site_loader.load_clean_sites()
             for f in AdultSite.clean_functions:
                 f(False)
 
-    adultsites = []
-    for adultsite in AdultSite.get_sites():
-        adultsites.append(adultsite)
+    adultsites = site_loader.get_all_site_infos()
 
     conn = sqlite3.connect(favoritesdb)
     conn.text_factory = str
@@ -187,12 +203,13 @@ def get_site_name(site, domain, adultsites):
 @url_dispatcher.register()
 def FavListSite(url, page=1):
     page = int(page) if page else 1
-    items_per_page = utils.addon.getSetting("item.limit")
-    items_per_page = 1000000 if items_per_page == '0' else int(items_per_page)
+    items_per_page = basics.get_setting("item.limit")
+    items_per_page = 1000000 if items_per_page in ('0', '') else int(items_per_page)
     offset = (page - 1) * items_per_page
 
-    favorder = utils.addon.getSetting("favorder") or 'date added'
-    if utils.addon.getSetting("chaturbate") == "true":
+    favorder = basics.get_setting("favorder") or 'date added'
+    if basics.get_setting("chaturbate") == "true":
+        site_loader.load_clean_sites()
         for f in AdultSite.clean_functions:
             f(False)
     conn = sqlite3.connect(favoritesdb)
@@ -229,6 +246,7 @@ def Favorder():
     if input:
         favorder = input
         utils.addon.setSetting('favorder', favorder)
+        basics.clear_settings_cache()
         xbmc.executebuiltin('Container.Refresh')
 
 
@@ -354,7 +372,6 @@ DROP TABLE IF EXISTS tmp;'''.format(url)
     c.executescript(sql)
     conn.commit()
     conn.close()
-    xbmc.executebuiltin('Container.Refresh')
 
 
 def move_fav_up(url):
@@ -378,7 +395,6 @@ DROP TABLE IF EXISTS tmp;'''.format(url)
     c.executescript(sql)
     conn.commit()
     conn.close()
-    xbmc.executebuiltin('Container.Refresh')
 
 
 def move_fav_to_bottom(url):
@@ -466,7 +482,7 @@ def backup_fav():
 def clean_broken_favorites():
     from resources.lib import fav_cleaner
 
-    sites_by_name = {s.name: s for s in AdultSite.get_sites()}
+    sites_by_name = {s.name: s for s in site_loader.get_all_site_infos()}
     backup_dir = os.path.join(basics.profileDir, 'backups')
     progress = utils.progress
     progress.create('Cleaning favorites', 'Scanning favorites for broken links...')
@@ -1127,7 +1143,7 @@ def load_custom_list(url):
             custom = 'custom_sites' in img
             img = img if img.lower().startswith('http') else img.split('/')[-1].split('\\')[-1]
             img = basics.cum_image(img, custom)
-        ins = AdultSite.get_site_by_name(mode.split('.')[0])
+        ins = site_loader.get_site_info(mode.split('.')[0])
         if ins:
             if ins.default_mode == mode:
                 custom = ins.custom

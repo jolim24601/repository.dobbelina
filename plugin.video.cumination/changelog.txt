@@ -1,3 +1,9 @@
+[B]Version 1.1.213[/B]
+- Performance: Lazy-load site modules via cached site_index.json instead of importing all 172 sites on every click
+- Performance: Removed blocking HTTP meta-description fetches from addDir()
+- Performance: Batched directory items via addDirectoryItems() and cached per-render settings
+- Performance: Removed duplicate Container.Refresh on favorite moves and skipped redundant DB schema init on import
+
 [B]Version 1.1.212[/B]
 - Added "Clean broken favorites" tool with automatic safety backups
 - Added "Restore auto-backup favourites" and direct .db / auto-detected .bak import in Restore favourites
