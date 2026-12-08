@@ -32,7 +32,7 @@ site = AdultSite(
 )
 
 LOGIN_URL = site.url + 'index.php/my-account/'
-AD_IFRAME_HOSTS = ('chaturbate.com', 'bongacams.com', 'stripchat.com', 'livejasmin.com', 'exoclick', 'juicyads', 'trafficjunky')
+AD_IFRAME_HOSTS = ('chaturbate.com', 'bongacams.com', 'stripchat.com', 'livejasmin.com', 'exoclick', 'juicyads', 'trafficjunky', 'redgifs.com')
 MIXDROP_HOST_RE = re.compile(r'^https?://(?:www\.)?(?:mxdrop|mixdrop|m1xdrop)\.[^/]+/([ef]/[a-zA-Z0-9]+)', re.IGNORECASE)
 
 
@@ -277,7 +277,7 @@ def _resolve_mixdrop(embed_url):
     urls_to_try = [embed_url]
     if m:
         path = m.group(1)
-        for host in ('mxdrop.to', 'm1xdrop.net', 'mixdrop.ag', 'mixdrop.ps'):
+        for host in ('mxdrop.click', 'mxdrop.to', 'm1xdrop.net', 'mixdrop.ag', 'mixdrop.ps'):
             alt = 'https://{0}/{1}'.format(host, path)
             if alt not in urls_to_try:
                 urls_to_try.append(alt)
@@ -586,50 +586,57 @@ def Playvid(url, name, download=None):
         return
 
     page_url = url
-    direct_urls, iframe_urls = _extract_stream_sources(videohtml)
-    mega_urls = _extract_mega_urls(videohtml)
+    front_direct, front_iframes = _extract_stream_sources(videohtml)
+    front_mega = _extract_mega_urls(videohtml)
+    direct_urls, iframe_urls, mega_urls = front_direct, front_iframes, front_mega
 
-    # Premium/uncensored posts link to a separate membership page containing the player + Mega download
-    if not direct_urls and not iframe_urls and not mega_urls:
-        member_url = _extract_membership_url(videohtml, url)
-        if member_url:
-            vp.progress.update(40, '[CR]Loading membership page[CR]')
-            page_url = member_url
+    # Always prefer the linked decensored/uncensored membership page whenever one exists
+    member_url = _extract_membership_url(videohtml, url)
+    has_creds = bool(utils.addon.getSetting('bjuser') and utils.addon.getSetting('bjpass'))
+    has_front_streams = bool(front_direct or front_iframes or front_mega)
+
+    if member_url and (has_creds or _is_logged_in() or not has_front_streams):
+        vp.progress.update(40, '[CR]Loading membership page[CR]')
+        try:
+            member_html = utils._getHtml(member_url, url)
+        except Exception as exc:
+            utils.kodilog('BlackedJAV: member_url fetch failed: {0}'.format(exc))
+            member_html = ''
+
+        m_direct, m_iframes = _extract_stream_sources(member_html)
+        m_mega = _extract_mega_urls(member_html)
+
+        # If membership page returned no streams at all, refresh login ONCE if credentials are saved
+        if not m_direct and not m_iframes and not m_mega and has_creds:
+            utils.kodilog('BlackedJAV: no sources on member page (wp_cookie={0}, len={1}), refreshing login'.format(
+                _has_wp_login_cookie(), len(member_html)
+            ))
+            vp.progress.update(50, '[CR]Refreshing BlackedJAV login[CR]')
+            BJLogin(logged=False)
             try:
-                videohtml = utils._getHtml(member_url, url)
+                member_html = utils._getHtml(member_url, url)
             except Exception as exc:
-                utils.kodilog('BlackedJAV: member_url fetch failed: {0}'.format(exc))
-                videohtml = ''
+                utils.kodilog('BlackedJAV: member_url retry failed: {0}'.format(exc))
+                member_html = ''
+            m_direct, m_iframes = _extract_stream_sources(member_html)
+            m_mega = _extract_mega_urls(member_html)
 
-            direct_urls, iframe_urls = _extract_stream_sources(videohtml)
-            mega_urls = _extract_mega_urls(videohtml)
-
-            # If membership page returned no streams at all, refresh login ONCE if credentials are saved
-            has_creds = bool(utils.addon.getSetting('bjuser') and utils.addon.getSetting('bjpass'))
-            if not direct_urls and not iframe_urls and not mega_urls and has_creds:
-                utils.kodilog('BlackedJAV: no sources on member page (wp_cookie={0}, len={1}), refreshing login'.format(
-                    _has_wp_login_cookie(), len(videohtml)
-                ))
-                vp.progress.update(50, '[CR]Refreshing BlackedJAV login[CR]')
-                BJLogin(logged=False)
-                try:
-                    videohtml = utils._getHtml(member_url, url)
-                except Exception as exc:
-                    utils.kodilog('BlackedJAV: member_url retry failed: {0}'.format(exc))
-                    videohtml = ''
-                direct_urls, iframe_urls = _extract_stream_sources(videohtml)
-                mega_urls = _extract_mega_urls(videohtml)
-
-            if not direct_urls and not iframe_urls and not mega_urls:
-                utils.kodilog('BlackedJAV: still no sources on {0} (len={1}, wp_cookie={2}, gated={3})'.format(
-                    member_url, len(videohtml), _has_wp_login_cookie(), _is_login_gated(videohtml)
-                ))
-                vp.progress.close()
-                if not has_creds or _is_login_gated(videohtml):
-                    utils.notify('BlackedJAV', 'Membership login required — use Login in BlackedJAV menu')
-                else:
-                    utils.notify('BlackedJAV', 'No playable video sources found on page')
-                return
+        if m_direct or m_iframes or m_mega:
+            page_url = member_url
+            videohtml = member_html
+            direct_urls, iframe_urls, mega_urls = m_direct, m_iframes, m_mega
+        elif not has_front_streams:
+            utils.kodilog('BlackedJAV: still no sources on {0} (len={1}, wp_cookie={2}, gated={3})'.format(
+                member_url, len(member_html), _has_wp_login_cookie(), _is_login_gated(member_html)
+            ))
+            vp.progress.close()
+            if not has_creds or _is_login_gated(member_html):
+                utils.notify('BlackedJAV', 'Membership login required — use Login in BlackedJAV menu')
+            else:
+                utils.notify('BlackedJAV', 'No playable video sources found on page')
+            return
+        else:
+            utils.kodilog('BlackedJAV: membership page unavailable, falling back to front-page streams')
 
     subtitle_url = _extract_subtitle_url(videohtml)
 

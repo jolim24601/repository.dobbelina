@@ -390,7 +390,8 @@ def resolve_mega_file(file_id, key_b64, force_refresh=False):
                 return cached
 
     aes_key, nonce = derive_mega_key(key_b64)
-    payload = json.dumps([{'a': 'g', 'g': 1, 'p': file_id}]).encode('utf-8')
+    # Use v1 linear stream (v=2 returns RAID-5 striped shards across multiple gfs nodes)
+    payload = json.dumps([{'a': 'g', 'g': 1, 'ssl': 1, 'p': file_id}]).encode('utf-8')
     req = urllib_request.Request(
         MEGA_API_URL,
         data=payload,
@@ -407,16 +408,23 @@ def resolve_mega_file(file_id, key_b64, force_refresh=False):
         raise ValueError('Mega API returned error: %r' % (parsed,))
 
     info = parsed[0]
-    dl_url = info.get('g')
+    raw_g = info.get('g')
+    if isinstance(raw_g, list):
+        dl_urls = [u for u in raw_g if isinstance(u, str) and u]
+    elif isinstance(raw_g, str) and raw_g:
+        dl_urls = [raw_g]
+    else:
+        dl_urls = []
     size = int(info.get('s') or 0)
-    if not dl_url or size <= 0:
+    if not dl_urls or size <= 0:
         raise ValueError('Mega API missing download URL or size: %r' % (info,))
 
     filename = _decrypt_mega_attrs(info.get('at', ''), aes_key) or (file_id + '.mp4')
     meta = {
         'file_id': file_id,
         'key_b64': key_b64,
-        'dl_url': dl_url,
+        'dl_url': dl_urls[0],
+        'dl_urls': dl_urls,
         'size': size,
         'filename': filename,
         'aes_key': aes_key,
@@ -429,18 +437,32 @@ def resolve_mega_file(file_id, key_b64, force_refresh=False):
 
 
 def probe_mega_stream(file_id, key_b64):
-    """Verify Mega file metadata AND first 16 bytes are accessible (catches 509 quota)."""
+    """Verify Mega file metadata AND first 16 bytes across v2 mirrors (catches 509 quota)."""
     meta = resolve_mega_file(file_id, key_b64)
-    probe_url = '{0}/0-15'.format(meta['dl_url'])
-    req = urllib_request.Request(probe_url, headers={'User-Agent': MEGA_USER_AGENT})
-    resp = urllib_request.urlopen(req, timeout=12, context=_SSL_CONTEXT)
-    try:
-        data = resp.read(16)
-    finally:
-        resp.close()
-    if not data:
-        raise ValueError('Mega probe returned empty data')
-    return meta
+    mirrors = list(meta.get('dl_urls') or [meta['dl_url']])
+    last_exc = None
+    for idx, dl_url in enumerate(mirrors):
+        probe_url = '{0}/0-15'.format(dl_url)
+        req = urllib_request.Request(probe_url, headers={'User-Agent': MEGA_USER_AGENT})
+        try:
+            resp = urllib_request.urlopen(req, timeout=10, context=_SSL_CONTEXT)
+            try:
+                data = resp.read(16)
+            finally:
+                resp.close()
+            if data:
+                if idx > 0:
+                    reordered = mirrors[idx:] + mirrors[:idx]
+                    meta['dl_urls'] = reordered
+                    meta['dl_url'] = reordered[0]
+                return meta
+        except urllib_error.HTTPError as exc:
+            last_exc = exc
+            if exc.code == 509:
+                raise
+        except Exception as exc:
+            last_exc = exc
+    raise ValueError('Mega probe failed across %d mirrors: %s' % (len(mirrors), last_exc))
 
 
 def _parse_range_header(range_header, total_size):
@@ -580,30 +602,40 @@ class _MegaRequestHandler(BaseHTTPRequestHandler):
         aligned_start = start - skip
 
         upstream = None
+        last_status = 502
         for attempt in range(2):
-            dl_url = meta['dl_url']
-            range_url = '{0}/{1}-{2}'.format(dl_url, aligned_start, end)
-            req = urllib_request.Request(range_url, headers={'User-Agent': MEGA_USER_AGENT})
-            try:
-                upstream = urllib_request.urlopen(req, timeout=20, context=_SSL_CONTEXT)
+            mirrors = list(meta.get('dl_urls') or [meta['dl_url']])
+            needs_refresh = False
+            for dl_url in mirrors:
+                range_url = '{0}/{1}-{2}'.format(dl_url, aligned_start, end)
+                req = urllib_request.Request(range_url, headers={'User-Agent': MEGA_USER_AGENT})
+                try:
+                    upstream = urllib_request.urlopen(req, timeout=15, context=_SSL_CONTEXT)
+                    break
+                except urllib_error.HTTPError as exc:
+                    last_status = 509 if exc.code == 509 else 502
+                    if exc.code == 509:
+                        _log('Upstream HTTP 509 (quota) for %s' % file_id)
+                        self.send_error(509, 'Mega bandwidth quota exceeded')
+                        return
+                    if exc.code in (403, 404, 410):
+                        needs_refresh = True
+                    _log('Upstream HTTP %s on mirror for %s range %d-%d' % (exc.code, file_id, aligned_start, end))
+                except Exception as exc:
+                    _log('Upstream error on mirror for %s: %s' % (file_id, exc))
+
+            if upstream is not None:
                 break
-            except urllib_error.HTTPError as exc:
-                if exc.code in (403, 404, 410) and attempt == 0:
-                    try:
-                        meta = resolve_mega_file(file_id, key_b64, force_refresh=True)
-                        continue
-                    except Exception:
-                        pass
-                _log('Upstream HTTP %s for %s range %d-%d' % (exc.code, file_id, aligned_start, end))
-                self.send_error(502 if exc.code != 509 else 509, 'Mega upstream error %s' % exc.code)
-                return
-            except Exception as exc:
-                _log('Upstream error for %s: %s' % (file_id, exc))
-                self.send_error(502, 'Mega upstream error')
-                return
+            if needs_refresh and attempt == 0:
+                try:
+                    meta = resolve_mega_file(file_id, key_b64, force_refresh=True)
+                    continue
+                except Exception:
+                    pass
+            break
 
         if upstream is None:
-            self.send_error(502, 'Mega upstream unavailable')
+            self.send_error(last_status, 'Mega upstream unavailable')
             return
 
         backend = get_aes_backend()

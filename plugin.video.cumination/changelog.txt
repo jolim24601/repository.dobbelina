@@ -1,3 +1,7 @@
+[B]Version 1.1.229[/B]
+- BlackedJAV: Always prefer the linked decensored/uncensored membership page when present (even on posts that also embed censored front-page MD/DS streams), falling back to front-page embeds if not logged in or unavailable
+- BlackedJAV: Filtered out RedGIFs preview iframes and added mxdrop.click to MixDrop mirrors
+
 [B]Version 1.1.228[/B]
 - BlackedJAV: Stream Mega download/embed links directly in Kodi via a local AES-128-CTR HTTP Range proxy in service.py (full original HD quality, instant seeking, zero temp disk usage, automatic MixDrop fallback)
 - BlackedJAV: Fixed v1.1.227 regression where logged-out membership pages skipped auto-relogin due to narrow PMPro class matching; login POST now reuses the browser identity opener so session cookies persist cleanly
