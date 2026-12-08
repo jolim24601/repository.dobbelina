@@ -36,6 +36,7 @@ else:
     favoritesdb = os.path.join(profileDir, 'favorites.db')
 customSitesDir = os.path.join(profileDir, 'custom_sites')
 tempDir = os.path.join(profileDir, 'temp')
+queuePath = os.path.join(profileDir, 'current_queue.json')
 
 cuminationicon = TRANSLATEPATH(os.path.join(rootDir, 'icon.png'))
 changelog = TRANSLATEPATH(os.path.join(rootDir, 'changelog.txt'))
@@ -54,6 +55,7 @@ KODIVER = float(xbmcaddon.Addon('xbmc.addon').getAddonInfo('version')[:4])
 
 _settings_cache = {}
 _directory_items = []
+_queue_items = []
 current_play_context = {}
 
 MIN_DURATION_MINUTES = (0, 5, 10, 15, 20, 30, 45, 60)
@@ -142,6 +144,13 @@ def cum_image(filename, custom=False):
 
 
 def eod(handle=addon_handle, cache=True):
+    if _queue_items:
+        try:
+            from resources.lib import play_queue
+            play_queue.save_queue(queuePath, list(_queue_items))
+        except Exception:
+            pass
+        del _queue_items[:]
     if _directory_items:
         xbmcplugin.addDirectoryItems(handle, _directory_items, len(_directory_items))
         del _directory_items[:]
@@ -343,6 +352,8 @@ def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noD
         ('[COLOR hotpink]Set this view as default[/COLOR]', 'RunPlugin(' + setview + ')'))
     liz.addContextMenuItems(contextMenuItems, replaceItems=False)
     _directory_items.append((u, liz, False))
+    if url and mode:
+        _queue_items.append({'url': url, 'mode': str(mode), 'name': name})
     return True
 
 

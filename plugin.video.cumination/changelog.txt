@@ -1,3 +1,7 @@
+[B]Version 1.1.218[/B]
+- Playback: Added double-press Up/Down on D-pad during fullscreen video to skip to Next/Previous video in the current list
+- Added lightweight service.py listener + auto-managed keymap (toggleable & direction-swappable in Settings -> General)
+
 [B]Version 1.1.217[/B]
 - Main Menu: Added "Recently Played" queue (last 100 played videos, deduplicated, most recent first) right after Sites and Favourite Videos
 - Favorites: Only show category folders when "Sort by: category, in folders" is selected

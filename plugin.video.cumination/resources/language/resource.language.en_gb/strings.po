@@ -132,6 +132,14 @@ msgctxt "#30033"
 msgid "Minimum video length filter (all sites)"
 msgstr ""
 
+msgctxt "#30034"
+msgid "Double-press Up/Down to skip to next/previous video"
+msgstr ""
+
+msgctxt "#30035"
+msgid "Swap Up/Down skip direction (Down = Next, Up = Previous)"
+msgstr ""
+
 msgctxt "#30051"
 msgid "General"
 msgstr ""

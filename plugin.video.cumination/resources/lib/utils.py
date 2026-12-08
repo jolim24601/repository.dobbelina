@@ -95,6 +95,51 @@ def clear_cache():
 
 
 @url_dispatcher.register()
+def playQueueOffset(offset=1):
+    from resources.lib import basics as _basics
+    from resources.lib import play_queue as _play_queue
+    from resources.lib import site_loader as _site_loader
+
+    step = int(offset)
+    item, new_idx, total = _play_queue.get_adjacent_item(_basics.queuePath, step)
+    if not item:
+        msg = 'End of current list' if step > 0 else 'Start of current list'
+        notify('Cumination', msg, duration=2000)
+        return
+
+    direction_label = 'Next' if step > 0 else 'Previous'
+    clean_title = _play_queue.strip_kodi_tags(item.get('name', ''))
+    notify(
+        '{} ({}/{})'.format(direction_label, new_idx + 1, total),
+        clean_title,
+        duration=2500,
+    )
+
+    win = xbmcgui.Window(10000)
+    win.setProperty('cumination.skipping', 'true')
+    win.setProperty('cumination.playing', 'true')
+    try:
+        if xbmc.Player().isPlaying():
+            xbmc.Player().stop()
+        mode = item['mode']
+        _basics.current_play_context = {
+            'url': item['url'],
+            'mode': mode,
+            'name': item['name'],
+        }
+        _site_loader.ensure_mode_loaded(mode)
+        URL_Dispatcher.dispatch(
+            mode,
+            {'url': item['url'], 'name': item['name'], 'mode': mode},
+        )
+    except Exception as exc:
+        kodilog('playQueueOffset error: {}'.format(exc))
+        notify('Skip failed', clean_title)
+    finally:
+        win.clearProperty('cumination.skipping')
+
+
+@url_dispatcher.register()
 def setMinDuration():
     from resources.lib import basics
     labels = list(basics.MIN_DURATION_LABELS)
@@ -695,6 +740,8 @@ def playvid(videourl, name, download=None, subtitle=None, IA_check='check'):
         try:
             from resources.lib import basics as _basics
             from resources.lib import favorites as _favorites
+            from resources.lib import play_queue as _play_queue
+            xbmcgui.Window(10000).setProperty('cumination.playing', 'true')
             ctx = _basics.current_play_context
             if ctx.get('url') and ctx.get('mode'):
                 _favorites.record_recently_played(
@@ -702,6 +749,11 @@ def playvid(videourl, name, download=None, subtitle=None, IA_check='check'):
                     ctx['mode'],
                     ctx.get('name') or name,
                     iconimage,
+                )
+                _play_queue.mark_current_playing(
+                    _basics.queuePath,
+                    ctx['url'],
+                    ctx['mode'],
                 )
         except Exception:
             pass

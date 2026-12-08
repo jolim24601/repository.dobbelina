@@ -9,6 +9,8 @@
         <setting id="quality_in_name" label="30009" type="bool" default="true" />
         <setting id="duration_in_name" label="30010" type="bool" default="true" />
         <setting id="min_duration" type="enum" label="30033" values="Off|5+ min|10+ min|15+ min|20+ min|30+ min|45+ min|60+ min" default="0" />
+        <setting id="dpad_skip_enabled" label="30034" type="bool" default="true" />
+        <setting id="dpad_skip_swap" enable="eq(-1,true)" label="30035" type="bool" default="false" />
         <setting id="download_path" type="folder" source="video" label="30052"  option="writeable" default=""/>
         <setting id="setpin" type="action" label="30028" enable="true" option="close" action="RunPlugin(plugin://plugin.video.cumination/?mode=pin.SetPin)" />
         <setting id="content" type="enum" label="30500" lvalues="30501|30502" default="0" />
