@@ -248,6 +248,14 @@ msgctxt "#30215"
 msgid "Favourites location"
 msgstr ""
 
+msgctxt "#30216"
+msgid "Clean broken favourites"
+msgstr ""
+
+msgctxt "#30217"
+msgid "Restore auto-backup favourites"
+msgstr ""
+
 msgctxt "#30301"
 msgid "Enable custom sites"
 msgstr ""

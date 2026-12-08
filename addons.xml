@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <addons>
-<addon id="plugin.video.cumination" name="Cumination" provider-name="Cumination" version="1.1.211">
+<addon id="plugin.video.cumination" name="Cumination" provider-name="Cumination" version="1.1.212">
     <requires>
         <import addon="script.module.six" />
         <import addon="script.module.kodi-six" />
@@ -62,29 +62,29 @@ FINALE RELEASE, CUMINATION FROM HERE ON
     </extension>
 </addon>
 
-<addon id="repository.dobbelina" name="[COLOR pink]Dobbelina Repository[/COLOR]" version="1.0.4" provider-name="dobbelina">
-    <extension point="xbmc.addon.repository" name="[COLOR pink]Dobbelina Repository[/COLOR]">
+<addon id="repository.dobbelina" name="[COLOR pink]Dobbelina Repository (jolim24601)[/COLOR]" version="1.0.5" provider-name="jolim24601">
+    <extension point="xbmc.addon.repository" name="[COLOR pink]Dobbelina Repository (jolim24601)[/COLOR]">
     <dir>
         <info compressed="false">https://raw.githubusercontent.com/Gujal00/smrzips/master/addons.xml</info>
         <checksum>https://raw.githubusercontent.com/Gujal00/smrzips/master/addons.xml.md5</checksum>
         <datadir zip="true">https://raw.githubusercontent.com/Gujal00/smrzips/master/zips/</datadir>
 </dir>
 <dir>
-        <info compressed="false">https://raw.githubusercontent.com/dobbelina/repository.dobbelina/master/addons.xml</info>
-        <checksum>https://raw.githubusercontent.com/dobbelina/repository.dobbelina/master/addons.xml.md5</checksum>
-        <datadir zip="true">https://raw.githubusercontent.com/dobbelina/repository.dobbelina/master/</datadir>
+        <info compressed="false">https://raw.githubusercontent.com/jolim24601/repository.dobbelina/master/addons.xml</info>
+        <checksum>https://raw.githubusercontent.com/jolim24601/repository.dobbelina/master/addons.xml.md5</checksum>
+        <datadir zip="true">https://raw.githubusercontent.com/jolim24601/repository.dobbelina/master/</datadir>
 		</dir>
     </extension>
     <extension point="xbmc.addon.metadata">
         <summary>Unofficial Addons for Kodi</summary>
 		<description>For Cumination Updates
 Please visit
-https://github.com/dobbelina/repository.dobbelina/issues
-for support!
+https://github.com/jolim24601/repository.dobbelina
+for updates!
 
 Kodi is a registered trademark of the XBMC Foundation. We are not connected to or in any other way affiliated with Kodi, Team Kodi, or the XBMC Foundation.</description>
 <disclaimer>The owners and submitters to this repository do not host or distribute any of the content displayed by these addons nor do they have any affiliation with the content providers.</disclaimer>
-<forum>https://github.com/dobbelina/repository.dobbelina/issues</forum>
+<forum>https://github.com/jolim24601/repository.dobbelina/issues</forum>
         <platform>all</platform>
     </extension>
 </addon>
@@ -103,8 +103,8 @@ Kodi is a registered trademark of the XBMC Foundation. We are not connected to o
         <source>https://gitlab.com/personal4143605/optiklean</source>
         <summary lang="en_GB">Clean and optimize Kodi utility.</summary>
         <summary lang="it_IT">Utilità di pulizia e ottimizzazione Kodi.</summary>
-        <description lang="en_GB">Advanced tool to perform various types of Kodi cleaning and optimization.</description>
-        <description lang="it_IT">Strumento avanzato che permette di eseguire vari tipi di pulizie e ottimizzazione Kodi.</description>
+        <description lang="en_GB">Advanced tool to perform various types of Kodi cleaning and optimization.[CR][CR]For auto-updates, add:[CR] https://dobbelina.github.io/ [CR]to your file manager and download + install repository.dobbelina-*.*.*.zip </description>
+        <description lang="it_IT">Strumento avanzato che permette di eseguire vari tipi di pulizie e ottimizzazione Kodi.[CR][CR]Per aggiornamenti automatici, aggiungere:[CR] https://dobbelina.github.io/ [CR]al tuo file manager, quindi scaricare e installare il repository.dobbelina-*. *. *.zip file.</description>
         <assets>
             <icon>resources/media/icon.jpg</icon>
             <fanart>resources/media/fanart.jpg</fanart>
@@ -262,4 +262,5 @@ Kodi is a registered trademark of the XBMC Foundation. We are not connected to o
 		<description lang="zh_TW">Confluence 是從 Kodi 9.11 開始預設的面板。它結合了許多受歡迎面板的概念，且試圖包含並整合它們的優點，使第一次使用 Kodi 的使用者可以簡單地上手。</description>
 	</extension>
 </addon>
+
 </addons>

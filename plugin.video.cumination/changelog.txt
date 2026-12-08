@@ -1,2 +1,4 @@
 [B]Version 1.1.212[/B]
+- Added "Clean broken favorites" tool with automatic safety backups
+- Added "Restore auto-backup favourites" and direct .db / auto-detected .bak import in Restore favourites
 - classicadultcinema - new site

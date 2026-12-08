@@ -43,6 +43,8 @@
         <setting id="favorites_path" enable="eq(-1,true)" type="folder" source="" label="30215"  option="writeable" default=""/>
         <setting id="backup_favorites" type="action" label="30201" enable="true" option="close" action="RunPlugin(plugin://plugin.video.cumination/?mode=favorites.backup_fav)" />
         <setting id="restore_favorites" type="action" label="30202" enable="true" option="close" action="RunPlugin(plugin://plugin.video.cumination/?mode=favorites.restore_fav)" />
+        <setting id="clean_broken_favorites" type="action" label="30216" enable="true" option="close" action="RunPlugin(plugin://plugin.video.cumination/?mode=favorites.clean_broken_favorites)" />
+        <setting id="restore_auto_backup" type="action" label="30217" enable="true" option="close" action="RunPlugin(plugin://plugin.video.cumination/?mode=favorites.restore_auto_backup)" />
         <setting id="clear_favorites" type="action" label="30203" enable="true" option="close" action="RunPlugin(plugin://plugin.video.cumination/?mode=favorites.clear_fav)" />
         <setting type="lsep" label="30061" />
         <setting id="backup_keywords" type="action" label="30211" enable="true" option="close" action="RunPlugin(plugin://plugin.video.cumination/?mode=utils.backup_keywords)" />

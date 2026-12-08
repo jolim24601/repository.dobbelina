@@ -90,6 +90,7 @@ def List(url=1):
     favorder = utils.addon.getSetting("favorder") or 'date added'
     if page == 1:
         basics.addDir('[COLOR red]Refresh images[/COLOR]', '', 'favorites.Refresh_images', '', Folder=False)
+        basics.addDir('[COLOR yellow]Clean broken favorites[/COLOR]', '', 'favorites.clean_broken_favorites', '', Folder=False)
         basics.addDir('[COLOR violet]Sort by: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(favorder), '', 'favorites.Favorder', '', Folder=False)
         if utils.addon.getSetting("chaturbate") == "true":
             for f in AdultSite.clean_functions:
@@ -462,45 +463,143 @@ def backup_fav():
 
 
 @url_dispatcher.register()
-def restore_fav():
-    path = utils.dialog.browseSingle(1, 'Select backup file', 'myprograms')
-    if not path:
+def clean_broken_favorites():
+    from resources.lib import fav_cleaner
+
+    sites_by_name = {s.name: s for s in AdultSite.get_sites()}
+    backup_dir = os.path.join(basics.profileDir, 'backups')
+    progress = utils.progress
+    progress.create('Cleaning favorites', 'Scanning favorites for broken links...')
+
+    def on_progress(checked, total, dead_count):
+        pct = int((checked * 100) / total) if total else 100
+        progress.update(
+            pct,
+            'Checked {0} / {1} favorites... Found {2} broken'.format(checked, total, dead_count),
+        )
+
+    try:
+        report = fav_cleaner.scan_and_clean_favorites(
+            favoritesdb=favoritesdb,
+            sites_by_name=sites_by_name,
+            backup_dir=backup_dir,
+            user_agent=utils.USER_AGENT,
+            progress_cb=on_progress,
+            is_canceled_cb=progress.iscanceled,
+        )
+    finally:
+        progress.close()
+
+    if report['total'] == 0:
+        utils.notify('Favorites empty', 'No favorites to check')
         return
+
+    if report['canceled']:
+        utils.notify('Cleanup cancelled', 'No favorites were removed')
+        return
+
+    if report['removed']:
+        xbmc.executebuiltin('Container.Refresh')
+
+    utils.textBox('Favorites Cleanup Report', fav_cleaner.format_report_text(report))
+
+
+def _load_favorites_from_file(path):
+    """Load favorites list from a compressed/uncompressed .bak file or a raw SQLite favorites.db."""
     import json
-    compressbackup = True if utils.addon.getSetting("compressbackup") == "true" else False
-    if compressbackup:
-        import gzip
+    import gzip
+
+    try:
+        with open(path, 'rb') as fh:
+            header = fh.read(16)
+    except IOError:
+        return None
+
+    # Raw SQLite favorites.db support (e.g. copied from another Kodi device)
+    if header.startswith(b'SQLite format 3\x00'):
+        conn = None
         try:
+            conn = sqlite3.connect(path)
+            conn.text_factory = str
+            c = conn.cursor()
+            c.execute('PRAGMA table_info(favorites)')
+            cols = [col[1] for col in c.fetchall()]
+            if not cols or 'url' not in cols or 'mode' not in cols:
+                return None
+            if 'duration' in cols and 'quality' in cols:
+                c.execute('SELECT name, url, mode, image, duration, quality FROM favorites')
+                rows = c.fetchall()
+                return [
+                    {
+                        'name': r[0],
+                        'url': r[1],
+                        'mode': r[2],
+                        'img': r[3] or '',
+                        'duration': r[4] or '',
+                        'quality': r[5] or '',
+                    }
+                    for r in rows
+                ]
+            else:
+                c.execute('SELECT name, url, mode, image FROM favorites')
+                rows = c.fetchall()
+                return [
+                    {
+                        'name': r[0],
+                        'url': r[1],
+                        'mode': r[2],
+                        'img': r[3] or '',
+                        'duration': '',
+                        'quality': '',
+                    }
+                    for r in rows
+                ]
+        except sqlite3.Error:
+            return None
+        finally:
+            if conn is not None:
+                conn.close()
+
+    # Auto-detect gzip vs plain JSON backup
+    try:
+        if header.startswith(b'\x1f\x8b'):
             if utils.PY3:
-                with gzip.open(path, "rt", encoding="utf-8") as fav_file:
+                with gzip.open(path, 'rt', encoding='utf-8') as fav_file:
                     backup_content = json.load(fav_file)
             else:
-                with gzip.open(path, "rb") as fav_file:
+                with gzip.open(path, 'rb') as fav_file:
                     backup_content = json.load(fav_file)
-        except (ValueError, IOError):
-            utils.notify("Error", "Invalid backup file")
-            return
-    else:
-        try:
-            if utils.PY3:
-                with open(path, "rt", encoding="utf-8") as fav_file:
-                    backup_content = json.load(fav_file)
-            else:
-                with open(path, "rb") as fav_file:
-                    backup_content = json.load(fav_file)
-        except (ValueError, IOError):
-            utils.notify("Error", "Invalid backup file")
-            return
-    if not backup_content["meta"]["type"] == "cumination-favorites":
-        if backup_content["meta"]["type"] == "uwc-favorites":
-            from resources.lib.convertfav import convertfav
-            backup_content = convertfav(backup_content)
         else:
-            utils.notify("Error", "Invalid backup file")
-            return
-    favorites = backup_content["data"]
+            if utils.PY3:
+                with open(path, 'rt', encoding='utf-8') as fav_file:
+                    backup_content = json.load(fav_file)
+            else:
+                with open(path, 'rb') as fav_file:
+                    backup_content = json.load(fav_file)
+    except (ValueError, IOError, OSError):
+        return None
+
+    if not isinstance(backup_content, dict) or 'meta' not in backup_content or 'data' not in backup_content:
+        return None
+
+    meta_type = backup_content['meta'].get('type')
+    if meta_type == 'cumination-favorites':
+        return backup_content['data']
+    if meta_type == 'uwc-favorites':
+        from resources.lib.convertfav import convertfav
+        converted = convertfav(backup_content)
+        return converted['data']
+    return None
+
+
+def _restore_favorites_from_path(path):
+    favorites = _load_favorites_from_file(path)
+    if favorites is None:
+        utils.notify("Error", "Invalid backup file")
+        return
     if not favorites:
         utils.notify("Error", "Empty backup")
+        return
     conn = sqlite3.connect(favoritesdb)
     conn.text_factory = str
     c = conn.cursor()
@@ -527,6 +626,33 @@ def restore_fav():
                     "Restore skips items that are already present in favorites to avoid duplicates[CR]"
                     "and favorites from not installed custom sites[CR]"
                     "Added: {0}[CR]Skipped: {1}".format(added, skipped))
+
+
+@url_dispatcher.register()
+def restore_fav():
+    path = utils.dialog.browseSingle(1, 'Select backup file (.bak or favorites.db)', 'myprograms')
+    if not path:
+        return
+    _restore_favorites_from_path(path)
+
+
+@url_dispatcher.register()
+def restore_auto_backup():
+    backup_dir = os.path.join(basics.profileDir, 'backups')
+    if not os.path.isdir(backup_dir):
+        utils.notify('No auto-backups', 'No pre-clean backups found yet')
+        return
+    files = sorted(
+        (f for f in os.listdir(backup_dir) if f.endswith('.bak')),
+        reverse=True,
+    )
+    if not files:
+        utils.notify('No auto-backups', 'No pre-clean backups found yet')
+        return
+    choice = utils.selector('Select auto-backup to restore', files, reverse=True, show_on_one=True)
+    if not choice:
+        return
+    _restore_favorites_from_path(os.path.join(backup_dir, choice))
 
 
 @url_dispatcher.register()
