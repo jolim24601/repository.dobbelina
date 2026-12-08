@@ -1,3 +1,7 @@
+[B]Version 1.1.234[/B]
+- New Site: Added LtxJav (ltxjav.com) with Sort (Most Recent, Most Viewed, Longest, Oldest), Jasna LTX Restored, Uncensored, Categories, Tags, Studios, Idols, Search, Lookup info, durations, and direct HLS playback
+- Multi-Site Search: Added LtxJav as an optional selectable site
+
 [B]Version 1.1.233[/B]
 - Networking: Attach HTTPCookieProcessor(cj) to Cloudflare TLS 1.2/1.1 retry openers in utils.py so cookies are never dropped on TLS fallback
 - BlackedJAV: Deduplicate stale dot-domain cookies and log non-sensitive cookie/entry-content diagnostics when a membership page triggers login refresh
