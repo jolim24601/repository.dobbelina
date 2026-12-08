@@ -35,14 +35,12 @@ site = AdultSite(
 )
 
 LOGIN_URL = site.url + 'index.php/my-account/'
-SESSION_COOKIE_PREFIXES = (
-    'wordpress_logged_in_',
-    'wordpress_sec_',
-    'wordpress_test_cookie',
-    'wfwaf-authcookie-',
-    'pmpro_',
-    'wp_woocommerce_session_',
-    'woocommerce_',
+IGNORED_SESSION_COOKIE_PREFIXES = (
+    'cf_clearance',
+    '_ga',
+    'sbjs_',
+    'themesdna_views_',
+    'tk_',
 )
 AD_IFRAME_HOSTS = ('chaturbate.com', 'bongacams.com', 'stripchat.com', 'livejasmin.com', 'exoclick', 'juicyads', 'trafficjunky', 'redgifs.com')
 MIXDROP_HOST_RE = re.compile(r'^https?://(?:www\.)?(?:mxdrop|mixdrop|m1xdrop)\.[^/]+/([ef]/[a-zA-Z0-9]+)', re.IGNORECASE)
@@ -70,7 +68,9 @@ def _session_path():
 
 def _is_auth_cookie_name(name):
     low = (name or '').lower()
-    return any(low.startswith(p) for p in SESSION_COOKIE_PREFIXES)
+    if not low:
+        return False
+    return not any(low.startswith(p) for p in IGNORED_SESSION_COOKIE_PREFIXES)
 
 
 def _has_wp_login_cookie():
@@ -721,6 +721,7 @@ def BJLogin(logged=True):
         form_data = {
             'username': bjuser,
             'password': bjpass,
+            'wfls-email-verification': '',
             'rememberme': 'forever',
             'woocommerce-login-nonce': nonce,
             '_wp_http_referer': referer,
@@ -845,6 +846,7 @@ def Playvid(url, name, download=None):
             m_mega = _extract_mega_urls(member_html)
 
         if m_direct or m_iframes or m_mega:
+            _save_session_cookies()
             page_url = member_url
             videohtml = member_html
             direct_urls, iframe_urls, mega_urls = m_direct, m_iframes, m_mega

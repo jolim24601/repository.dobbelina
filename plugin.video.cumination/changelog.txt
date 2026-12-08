@@ -1,3 +1,6 @@
+[B]Version 1.1.232[/B]
+- BlackedJAV: Persist all non-analytics session cookies including session_id and email_id (required by BlackedJAV's single-session check), refresh saved cookies on every successful membership fetch, and include Wordfence's wfls-email-verification field on login POST
+
 [B]Version 1.1.231[/B]
 - BlackedJAV: Persist WordPress auth cookies in a dedicated atomic session file (blackedjav_session.json), auto-restore before fetching membership pages, and retry direct GET with restored cookies before falling back to a WooCommerce login POST (stops re-logging in on every video click)
 
