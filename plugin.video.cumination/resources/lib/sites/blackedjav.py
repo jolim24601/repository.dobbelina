@@ -82,12 +82,33 @@ def _cookie_debug_summary():
             if 'blackedjav' not in (c.domain or '').lower():
                 continue
             ttl = int(c.expires - now) if c.expires else None
-            parts.append('{0}@{1}{2}(ttl={3},len={4},d={5})'.format(
-                c.name, c.domain, c.path or '/', ttl, len(c.value or ''), int(bool(c.discard))
+            val = c.value or ''
+            sig = val[-6:] if len(val) >= 6 else val
+            parts.append('{0}@{1}{2}(ttl={3},len={4},end={5})'.format(
+                c.name, c.domain, c.path or '/', ttl, len(val), sig
             ))
     except Exception as exc:
         return 'err:{0}'.format(exc)
     return ', '.join(sorted(parts))
+
+
+def _download_subtitle_local(subtitle_url, referer):
+    """Download BlackedJAV .srt via Cumination's HTTP stack so Kodi CCurlFile doesn't hit 403."""
+    if not subtitle_url:
+        return None
+    try:
+        srt_text = utils._getHtml(subtitle_url, referer)
+        if not srt_text or len(srt_text) < 20:
+            return None
+        from resources.lib import basics as _basics
+        ext = '.vtt' if subtitle_url.lower().split('?', 1)[0].endswith('.vtt') else '.srt'
+        out_path = os.path.join(_basics.tempDir, 'blackedjav_sub' + ext)
+        with open(out_path, 'w', encoding='utf-8') as f:
+            f.write(srt_text)
+        return out_path
+    except Exception as exc:
+        utils.kodilog('BlackedJAV: subtitle download failed: {0}'.format(exc))
+        return None
 
 
 def _dedupe_blackedjav_cookies():
@@ -279,10 +300,12 @@ def _post_login_form(url, form_data):
             except Exception:
                 pass
             if body and not utils._cf_is_challenge(body):
+                utils.kodilog('BlackedJAV: login POST via direct_opener ok')
                 return body
         except Exception as exc:
             utils.kodilog('BlackedJAV: direct login POST fallback: {0}'.format(exc))
 
+    utils.kodilog('BlackedJAV: login POST via utils._postHtml (saved_ua={0})'.format(bool(saved_ua)))
     return utils._postHtml(url, form_data=form_data, headers=post_headers)
 
 
@@ -846,6 +869,18 @@ def Playvid(url, name, download=None):
             member_url, restored, deduped, _has_wp_login_cookie(), _cookie_debug_summary()
         ))
 
+        # Log exact Cookie header names that urllib will send on member_url
+        try:
+            _probe_req = urllib_request.Request(member_url)
+            utils.cj.add_cookie_header(_probe_req)
+            _sent_hdr = _probe_req.get_header('Cookie') or ''
+            _sent_names = [kv.split('=', 1)[0].strip() for kv in _sent_hdr.split(';') if '=' in kv]
+            utils.kodilog('BlackedJAV: probe Cookie header names={0} opener_cj_same={1}'.format(
+                _sent_names, any(getattr(h, 'cookiejar', None) is utils.cj for h in getattr(urllib_request._opener, 'handlers', []))
+            ))
+        except Exception as exc:
+            utils.kodilog('BlackedJAV: probe error: {0}'.format(exc))
+
         vp.progress.update(40, '[CR]Loading membership page[CR]')
         try:
             member_html = utils._getHtml(member_url, url)
@@ -908,6 +943,8 @@ def Playvid(url, name, download=None):
             utils.kodilog('BlackedJAV: membership page unavailable, falling back to front-page streams')
 
     subtitle_url = _extract_subtitle_url(videohtml)
+    local_subtitle = _download_subtitle_local(subtitle_url, page_url) if subtitle_url else None
+    sub_for_player = local_subtitle or subtitle_url
 
     if direct_urls:
         vp.progress.update(75, '[CR]Playing direct link[CR]')
@@ -916,7 +953,7 @@ def Playvid(url, name, download=None):
             direct_urls[0] + '|Referer=' + page_url + '&User-Agent=' + utils.USER_AGENT,
             name,
             download,
-            subtitle=subtitle_url,
+            subtitle=sub_for_player,
         )
         return
 
@@ -928,7 +965,7 @@ def Playvid(url, name, download=None):
             if proxy_url:
                 utils.kodilog('BlackedJAV: playing via local Mega proxy')
                 vp.progress.close()
-                utils.playvid(proxy_url, name, download, subtitle=subtitle_url, IA_check='skip')
+                utils.playvid(proxy_url, name, download, subtitle=sub_for_player, IA_check='skip')
                 return
         utils.kodilog('BlackedJAV: Mega stream unavailable, falling back to mirror embeds')
 
@@ -941,7 +978,7 @@ def Playvid(url, name, download=None):
                 resolved = _resolve_mixdrop(iframe_url)
                 if resolved:
                     vp.progress.close()
-                    utils.playvid(resolved, name, download, subtitle=subtitle_url)
+                    utils.playvid(resolved, name, download, subtitle=sub_for_player)
                     return
 
         vp.progress.update(80, '[CR]Resolving embedded stream[CR]')

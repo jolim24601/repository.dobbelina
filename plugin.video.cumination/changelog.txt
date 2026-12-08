@@ -1,3 +1,7 @@
+[B]Version 1.1.235[/B]
+- BlackedJAV: Download .srt subtitles locally via Cumination's HTTP client so Kodi doesn't hit 403 loading English subtitles directly from blackedjav.com
+- BlackedJAV: Log exact urllib Cookie header probe, opener cookiejar match, login POST path, and cookie value suffix to pinpoint why WordPress login POST didn't rotate cookie TTLs
+
 [B]Version 1.1.234[/B]
 - New Site: Added LtxJav (ltxjav.com) with Sort (Most Recent, Most Viewed, Longest, Oldest), Jasna LTX Restored, Uncensored, Categories, Tags, Studios, Idols, Search, Lookup info, durations, and direct HLS playback
 - Multi-Site Search: Added LtxJav as an optional selectable site
