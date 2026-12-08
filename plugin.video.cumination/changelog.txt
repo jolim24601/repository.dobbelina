@@ -1,3 +1,7 @@
+[B]Version 1.1.216[/B]
+- Browsing: Added universal Minimum Video Length filter (Off / 5+ / 10+ / 15+ / 20+ / 30+ / 45+ / 60+ min) on Main Menu, context menu, and Settings across all 172 sites
+- Sorting: Added Most Recent / Most Viewed / Top Rated sort controls at the top of MissAV, JavGuru, Pornhub, XVideos, XHamster, SpankBang, Eporner, Porntrex, TXXX (16 sites), Pornhat (8 sites), T'nAflix, HQPorner, and XNXX
+
 [B]Version 1.1.215[/B]
 - Favorites: Added automatic site-metadata category extraction (JSON-LD, OpenGraph tags, category links, meta keywords, title fallback)
 - Favorites: Added top category folders, "Browse all categories", "Sort by: category, in folders", "Sync categories from sites", and optional "Edit categories..." context menu

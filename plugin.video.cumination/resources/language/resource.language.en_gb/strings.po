@@ -128,6 +128,10 @@ msgctxt "#30032"
 msgid "Delete all cookies"
 msgstr ""
 
+msgctxt "#30033"
+msgid "Minimum video length filter (all sites)"
+msgstr ""
+
 msgctxt "#30051"
 msgid "General"
 msgstr ""

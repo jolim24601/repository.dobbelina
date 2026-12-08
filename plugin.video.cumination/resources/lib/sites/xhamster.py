@@ -28,6 +28,9 @@ site = AdultSite('xhamster', '[COLOR hotpink]xHamster[/COLOR]', 'https://xhamste
 
 @site.register(default_mode=True)
 def Main():
+    site.add_dir('[COLOR violet]Most Viewed[/COLOR]', site.url + 'most-viewed', 'List', site.img_cat)
+    site.add_dir('[COLOR violet]Top Rated[/COLOR]', site.url + 'best', 'List', site.img_cat)
+    site.add_dir('[COLOR violet]Length: [/COLOR] [COLOR orange]{}[/COLOR]'.format(get_setting('length')), '', 'ContextLength', '', Folder=False)
     site.add_dir('[COLOR hotpink]Categories[/COLOR]', site.url + 'categories', 'Categories', site.img_cat)
     site.add_dir('[COLOR hotpink]Channels[/COLOR]', site.url + 'channels', 'Channels', site.img_channels)
     site.add_dir('[COLOR hotpink]Pornstars[/COLOR]', site.url + 'pornstars', 'Pornstars', site.img_star)

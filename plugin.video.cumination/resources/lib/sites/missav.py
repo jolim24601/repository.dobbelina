@@ -150,8 +150,39 @@ class ProxyHandler(BaseHTTPRequestHandler):
         pass
 
 
+SORT_CHOICES = {
+    'Most Recent': '',
+    'Most Viewed': 'views',
+    'Most Viewed (Month)': 'monthly_views',
+    'Most Viewed (Week)': 'weekly_views',
+    'Top Rated (Most Saved)': 'saved',
+}
+
+
+def _get_sort():
+    val = utils.addon.getSetting('missav_sort') or 'Most Recent'
+    return val if val in SORT_CHOICES else 'Most Recent'
+
+
+def _apply_sort(url):
+    sort_param = SORT_CHOICES[_get_sort()]
+    if not sort_param or 'sort=' in url:
+        return url
+    sep = '&' if '?' in url else '?'
+    return '{0}{1}sort={2}'.format(url, sep, sort_param)
+
+
+@site.register()
+def SetSort():
+    choice = utils.selector('Select sort order', list(SORT_CHOICES.keys()), sort_by=lambda x: list(SORT_CHOICES.keys()).index(x))
+    if choice:
+        utils.addon.setSetting('missav_sort', choice)
+        xbmc.executebuiltin('Container.Refresh')
+
+
 @site.register(default_mode=True)
 def Main():
+    site.add_dir('[COLOR violet]Sort: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(_get_sort()), '', 'SetSort', '', Folder=False)
     site.add_dir('[COLOR hotpink]Actress List[/COLOR]', site.url + 'en/actresses', 'Models', site.img_star)
     site.add_dir('[COLOR hotpink]Amateur[/COLOR]', 'Amateur', 'Categories', site.img_cat)
     site.add_dir('[COLOR hotpink]Uncensored[/COLOR]', 'Uncensored', 'Categories', site.img_cat)
@@ -163,6 +194,7 @@ def Main():
 
 @site.register()
 def List(url):
+    url = _apply_sort(url)
     html = make_request(url)
     if not html:
         utils.notify('Oh Oh', 'Failed to load page')

@@ -95,6 +95,22 @@ def clear_cache():
 
 
 @url_dispatcher.register()
+def setMinDuration():
+    from resources.lib import basics
+    labels = list(basics.MIN_DURATION_LABELS)
+    current_idx = 0
+    raw = (basics.get_setting('min_duration') or '0').strip()
+    if raw.isdigit() and 0 <= int(raw) < len(labels):
+        current_idx = int(raw)
+    choice = dialog.select('Minimum video length (all sites)', labels, preselect=current_idx)
+    if choice >= 0:
+        addon.setSetting('min_duration', str(choice))
+        basics.clear_settings_cache()
+        notify('Min video length', labels[choice])
+        xbmc.executebuiltin('Container.Refresh')
+
+
+@url_dispatcher.register()
 def clear_cookies():
     msg = i18n('cookies_cleared')
     cj.clear()

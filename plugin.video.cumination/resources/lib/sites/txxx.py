@@ -75,6 +75,23 @@ def getBaselink(url):
     return siteurl
 
 
+SORT_CHOICES = {'Most Recent': 'latest-updates', 'Most Viewed': 'most-popular', 'Top Rated': 'top-rated'}
+
+
+def _get_sort():
+    val = utils.addon.getSetting('txxx_sort') or 'Most Recent'
+    return val if val in SORT_CHOICES else 'Most Recent'
+
+
+@site.register()
+def SetSort():
+    order = {'Most Recent': 1, 'Most Viewed': 2, 'Top Rated': 3}
+    choice = utils.selector('Select sort order', order.keys(), sort_by=lambda x: order[x])
+    if choice:
+        utils.addon.setSetting('txxx_sort', choice)
+        utils.refresh()
+
+
 @site.register(default_mode=True)
 @site1.register(default_mode=True)
 @site2.register(default_mode=True)
@@ -93,13 +110,15 @@ def getBaselink(url):
 @site15.register(default_mode=True)
 def Main(url):
     siteurl = getBaselink(url)
+    sort_label = _get_sort()
+    site.add_dir('[COLOR violet]Sort: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(sort_label), '', 'SetSort', '', Folder=False)
     site.add_dir('[COLOR hotpink]Categories[/COLOR]', siteurl + 'categories', 'Categories', site.img_cat)
     if any(x in siteurl for x in ['hclips', 'hdzog', 'txxx', 'shemalez', 'upornia', 'hotmovs', 'inporn', 'manysex']):
         site.add_dir('[COLOR hotpink]Channels[/COLOR]', siteurl + 'channels', 'Channels', site.img_channels)
     if any(x in siteurl for x in ['hdzog', 'txxx', 'tubepornclassic', 'vjav', 'shemalez', 'upornia', 'thegay', 'tporn', 'seexxx', 'pornzog', 'hotmovs', 'inporn', 'manysex']):
         site.add_dir('[COLOR hotpink]Models[/COLOR]', siteurl + 'models', 'Models', site.img_models)
     site.add_dir('[COLOR hotpink]Search[/COLOR]', siteurl + 'search.', 'Search', site.img_search)
-    List(siteurl + 'latest-updates')
+    List(siteurl + SORT_CHOICES[sort_label])
     utils.eod()
 
 
@@ -107,13 +126,14 @@ def Main(url):
 def List(url, page=1):
     siteurl, url = url.rsplit('/', 1)
     siteurl += '/'
+    sort_slug = SORT_CHOICES[_get_sort()]
     apiurl = siteurl + 'api/json/videos/86400/str/{0}/60/{1}.{2}.{3}.all..{4}.json'
-    surl = siteurl + 'api/videos.php?params=259200/str/relevance/60/search..{0}.all..&s={1}&sort=latest-updates&date=all&type=all&duration=all'
+    surl = siteurl + 'api/videos.php?params=259200/str/relevance/60/search..{0}.all..&s={1}&sort={2}&date=all&type=all&duration=all'
     if url.startswith('search.'):
-        aurl = surl.format(page, url.split('search.')[-1])
+        aurl = surl.format(page, url.split('search.')[-1], sort_slug)
     elif '.' in url:
         c1, c2 = url.split('.')
-        aurl = apiurl.format('latest-updates', c1, c2, page, 'day')
+        aurl = apiurl.format(sort_slug, c1, c2, page, 'day')
     else:
         aurl = apiurl.format(url, '', '', page, 'day')
     if 'manysex.com' in aurl:

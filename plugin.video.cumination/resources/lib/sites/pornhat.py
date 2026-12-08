@@ -63,6 +63,9 @@ def getSite(url):
 def Main(url):
     siteurl = getSite(url).url
     if 'max.porn' not in url and 'pornstars.tube' not in url:
+        site.add_dir('[COLOR violet]Most Viewed[/COLOR]', siteurl + 'popular/', 'List', site.img_cat)
+        site.add_dir('[COLOR violet]Top Rated[/COLOR]', siteurl + 'top-rated/', 'List', site.img_cat)
+        site.add_dir('[COLOR violet]Most Recent[/COLOR]', siteurl + 'new/', 'List', site.img_cat)
         site.add_dir('[COLOR hotpink]Channels[/COLOR]', siteurl + 'channels/', 'Cat', site.img_channels)
         if 'hello.porn' in url or 'homo.xxx' in url or 'perfectgirls.xxx' in url:
             site.add_dir('[COLOR hotpink]Pornstars[/COLOR]', siteurl + 'pornstars/videos/', 'Cat', site.img_star)

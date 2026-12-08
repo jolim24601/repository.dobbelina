@@ -1,4 +1,5 @@
 import os.path
+import re
 import sqlite3
 import six
 from six.moves import urllib_parse
@@ -54,6 +55,9 @@ KODIVER = float(xbmcaddon.Addon('xbmc.addon').getAddonInfo('version')[:4])
 _settings_cache = {}
 _directory_items = []
 
+MIN_DURATION_MINUTES = (0, 5, 10, 15, 20, 30, 45, 60)
+MIN_DURATION_LABELS = ('Off', '5+ min', '10+ min', '15+ min', '20+ min', '30+ min', '45+ min', '60+ min')
+
 
 def get_setting(key):
     val = _settings_cache.get(key)
@@ -65,6 +69,67 @@ def get_setting(key):
 
 def clear_settings_cache():
     _settings_cache.clear()
+
+
+def get_min_duration_minutes():
+    raw = (get_setting('min_duration') or '0').strip()
+    if raw.isdigit():
+        idx = int(raw)
+        if 0 <= idx < len(MIN_DURATION_MINUTES):
+            return MIN_DURATION_MINUTES[idx]
+    return 0
+
+
+def get_min_duration_label():
+    raw = (get_setting('min_duration') or '0').strip()
+    if raw.isdigit():
+        idx = int(raw)
+        if 0 <= idx < len(MIN_DURATION_LABELS):
+            return MIN_DURATION_LABELS[idx]
+    return 'Off'
+
+
+def parse_duration_seconds(duration):
+    """Parse common video duration strings (e.g. '18:42', '1:05:10', '24min', '1h 20m', '90sec') into seconds.
+
+    Returns int seconds, or None if duration is empty or unparseable.
+    """
+    if not duration:
+        return None
+    s = str(duration).strip()
+    if not s:
+        return None
+    s = re.sub(r'\[/?[^\]]+\]', '', s).strip()
+    if not s:
+        return None
+    low = s.lower()
+
+    # HH:MM:SS or MM:SS
+    colon_match = re.search(r'(\d+):(\d+)(?::(\d+))?', low)
+    if colon_match:
+        a, b, c = colon_match.groups()
+        if c is not None:
+            return int(a) * 3600 + int(b) * 60 + int(c)
+        return int(a) * 60 + int(b)
+
+    # Human formats: "1h 20m", "24 min", "15m 30s", "90sec"
+    total = 0
+    matched = False
+    for pat, mult in (
+        (r'(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b', 3600),
+        (r'(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|m)\b', 60),
+        (r'(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s)\b', 1),
+    ):
+        m = re.search(pat, low)
+        if m:
+            total += int(float(m.group(1)) * mult)
+            matched = True
+    if matched:
+        return total
+
+    if low.isdigit():
+        return int(low)
+    return None
 
 
 def cum_image(filename, custom=False):
@@ -264,6 +329,9 @@ def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noD
                        + "&name=" + urllib_parse.quote_plus(name))
     contextMenuItems.append(('[COLOR hotpink]Add to Search Keywords[/COLOR]', 'RunPlugin(' + add_keyword_url + ')'))
 
+    min_len_url = sys.argv[0] + "?mode=utils.setMinDuration"
+    contextMenuItems.append(
+        ('[COLOR deepskyblue]Min length: {}[/COLOR]'.format(get_min_duration_label()), 'RunPlugin(' + min_len_url + ')'))
     settings_url = (sys.argv[0]
                     + "?mode=" + str('utils.openSettings'))
     contextMenuItems.append(
@@ -413,6 +481,9 @@ def addDir(name, url, mode, iconimage=None, page=None, channel=None, section=Non
                        + "&name=" + urllib_parse.quote_plus(name))
     contextMenuItems.append(('[COLOR hotpink]Add to Search Keywords[/COLOR]', 'RunPlugin(' + add_keyword_url + ')'))
 
+    min_len_url = sys.argv[0] + "?mode=utils.setMinDuration"
+    contextMenuItems.append(
+        ('[COLOR deepskyblue]Min length: {}[/COLOR]'.format(get_min_duration_label()), 'RunPlugin(' + min_len_url + ')'))
     settings_url = (sys.argv[0]
                     + "?mode=" + str('utils.openSettings'))
     contextMenuItems.append(

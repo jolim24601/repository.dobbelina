@@ -28,16 +28,21 @@ site = AdultSite('eporner', '[COLOR hotpink]Eporner[/COLOR]', 'https://www.eporn
 getinput = utils._get_keyboard
 lengthChoices = {'All': '', '0-15 min': 'duration_max=900', '15-30 min': 'duration_min=900&duration_max=1800', '30-60 min': 'duration_min=1800&duration_max=3600', '60+': 'duration_min=3600'}
 eplength = utils.addon.getSetting("eplength") or 'All'
+sortChoices = {'Most Recent': '', 'Most Viewed': 'SORT-most-viewed/', 'Top Rated': 'SORT-top-rated/'}
+epsort = utils.addon.getSetting("epsort") or 'Most Recent'
+if epsort not in sortChoices:
+    epsort = 'Most Recent'
 
 
 @site.register(default_mode=True)
 def Main():
+    site.add_dir('[COLOR violet]Sort: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(epsort), '', 'EPSort', '', Folder=False)
     site.add_dir('[COLOR hotpink]Length: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(eplength), '', 'EPLength', '', Folder=False)
     site.add_dir('[COLOR hotpink]Categories[/COLOR]', site.url + 'cats/', 'Categories', site.img_cat)
     site.add_dir('[COLOR hotpink]Pornstars[/COLOR]', site.url + 'pornstar-list/', 'Pornstars', site.img_star)
     site.add_dir('[COLOR hotpink]Lists[/COLOR]', site.url, 'Lists', site.img_cat)
     site.add_dir('[COLOR hotpink]Search[/COLOR]', site.url + 'search/', 'Search', site.img_search)
-    url = site.url + 'cat/all/'
+    url = site.url + 'cat/all/' + sortChoices[epsort]
     if lengthChoices[eplength]:
         url = url + '?' + lengthChoices[eplength]
 
@@ -66,6 +71,15 @@ def List(url):
         page = re.findall(r'\d+', nextp.split('?')[0])[-1]
         site.add_dir('Next Page ({})'.format(page), site.url[:-1] + nextp, 'List', site.img_next)
     utils.eod()
+
+
+@site.register()
+def EPSort():
+    order = {'Most Recent': 1, 'Most Viewed': 2, 'Top Rated': 3}
+    choice = utils.selector('Select sort order', order.keys(), sort_by=lambda x: order[x])
+    if choice:
+        utils.addon.setSetting('epsort', choice)
+        xbmc.executebuiltin('Container.Refresh')
 
 
 @site.register()
@@ -110,6 +124,8 @@ def Categories(url):
     match = re.compile('class="ctbinner"[^=]+href="([^"]+)" title="([^"]+)"[^:]+img src="([^"]+)"', re.DOTALL | re.IGNORECASE).findall(cathtml)
     for catpage, name, img in sorted(match, key=lambda x: x[1]):
         catpage = site.url[:-1] + catpage
+        if sortChoices[epsort]:
+            catpage = catpage.rstrip('/') + '/' + sortChoices[epsort]
         if lengthChoices[eplength]:
             catpage = catpage + '?' + lengthChoices[eplength]
 

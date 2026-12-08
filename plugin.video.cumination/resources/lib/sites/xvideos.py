@@ -32,6 +32,10 @@ def Main():
     categories = {'Straight': '', 'Gay': 'gay/', 'Trans': 'shemale/'}
     category = get_setting('category')
     country = get_setting('country')
+    site.add_dir('[COLOR violet]Sort By: [/COLOR] [COLOR orange]{}[/COLOR]'.format(get_setting('sortby')), '', 'ContextSortbyFilter', '', Folder=False)
+    site.add_dir('[COLOR violet]Length: [/COLOR] [COLOR orange]{}[/COLOR]'.format(get_setting('length')), '', 'ContextLengthFilter', '', Folder=False)
+    site.add_dir('[COLOR violet]Top Rated (Best)[/COLOR]', site.url + 'best', 'List', site.img_cat)
+    site.add_dir('[COLOR violet]Most Recent[/COLOR]', site.url + 'new/0', 'List', site.img_cat)
     site.add_dir('[COLOR hotpink]Country: [/COLOR] [COLOR orange]{}[/COLOR]'.format(country), site.url, 'Country', site.img_cat)
     site.add_dir('[COLOR hotpink]Category: [/COLOR] [COLOR orange]{}[/COLOR]'.format(category), site.url, 'Category', site.img_cat)
     site.add_dir('[COLOR hotpink]Categories[/COLOR]', site.url + categories[category], 'Categories', site.img_cat)

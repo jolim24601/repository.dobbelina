@@ -26,6 +26,7 @@ site = AdultSite('hqporner', '[COLOR hotpink]HQPorner[/COLOR]', 'https://hqporne
 
 @site.register(default_mode=True)
 def HQMAIN():
+    site.add_dir('[COLOR violet]Top Rated / Most Viewed[/COLOR]', site.url + 'top', 'List', site.img_cat)
     site.add_dir('[COLOR hotpink]Categories[/COLOR]', site.url + 'categories', 'Categories', site.img_cat)
     site.add_dir('[COLOR hotpink]Studios[/COLOR]', site.url + 'studios', 'Categories', '', '')
     site.add_dir('[COLOR hotpink]Girls[/COLOR]', site.url + 'girls', 'Categories', '', '')

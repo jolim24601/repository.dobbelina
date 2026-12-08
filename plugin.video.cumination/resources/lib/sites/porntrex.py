@@ -30,10 +30,15 @@ getinput = utils._get_keyboard
 ptlogged = 'true' in utils.addon.getSetting('ptlogged')
 lengthChoices = {'All': '', '0-10 min': 'ten-min/', '10-30 min': 'ten-thirty-min/', '30+': 'thirty-all-min/'}
 ptlength = utils.addon.getSetting("ptlength") or 'All'
+sortChoices = {'Most Recent': 'latest-updates/', 'Most Viewed': 'most-popular/', 'Top Rated': 'top-rated/'}
+ptsort = utils.addon.getSetting("ptsort") or 'Most Recent'
+if ptsort not in sortChoices:
+    ptsort = 'Most Recent'
 
 
 @site.register(default_mode=True)
 def Main():
+    site.add_dir('[COLOR violet]Sort: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(ptsort), '', 'PTSort', '', Folder=False)
     site.add_dir('[COLOR hotpink]Length: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(ptlength), '', 'PTLength', '', Folder=False)
     site.add_dir('[COLOR hotpink]Categories[/COLOR]', '{0}categories/'.format(site.url), 'PTCat', site.img_cat)
     site.add_dir('[COLOR hotpink]Models[/COLOR]', '', 'PTModelsAZ', site.img_models)
@@ -43,7 +48,7 @@ def Main():
         site.add_dir('[COLOR hotpink]Login[/COLOR]', '', 'PTLogin', site.img_login, Folder=False)
     elif ptlogged:
         site.add_dir('[COLOR hotpink]Porntrex account (favorites, subscriptions)[/COLOR]', '', 'PTAccount', '')
-    ptlist = List('{0}latest-updates/{1}'.format(site.url, lengthChoices[ptlength]), 1)
+    ptlist = List('{0}{1}{2}'.format(site.url, sortChoices[ptsort], lengthChoices[ptlength]), 1)
     if not ptlist:
         utils.eod()
 
@@ -56,6 +61,15 @@ def PTAccount():
     site.add_dir('[COLOR hotpink]PT Favorites[/COLOR]', site.url + 'my/favourites/videos/?mode=async&function=get_block&block_id=list_videos_my_favourite_videos&fav_type=0&playlist_id=0&sort_by=&from_my_fav_videos=1', 'List', site.img_favorites)
     site.add_dir('[COLOR hotpink]Logout {0}[/COLOR]'.format(ptuser), '', 'PTLogin', site.img_logout, Folder=False)
     utils.eod()
+
+
+@site.register()
+def PTSort():
+    order = {'Most Recent': 1, 'Most Viewed': 2, 'Top Rated': 3}
+    choice = utils.selector('Select sort order', order.keys(), sort_by=lambda x: order[x])
+    if choice:
+        utils.addon.setSetting('ptsort', choice)
+        xbmc.executebuiltin('Container.Refresh')
 
 
 @site.register()

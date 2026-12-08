@@ -32,6 +32,8 @@ cookiehdr = {'Cookie': 'accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1'}
 
 @site.register(default_mode=True)
 def Main():
+    site.add_dir('[COLOR violet]Sort By: [/COLOR] [COLOR orange]{}[/COLOR]'.format(get_setting('sortby')), '', 'ContextSortby', '', Folder=False)
+    site.add_dir('[COLOR violet]Min Length: [/COLOR] [COLOR orange]{}[/COLOR]'.format(get_setting('minlength')), '', 'ContextMinLength', '', Folder=False)
     site.add_dir('[COLOR hotpink]Search[/COLOR]', site.url + 'video/search?search=', 'Search', site.img_search)
     site.add_dir('[COLOR hotpink]Categories[/COLOR]', site.url + 'categories', 'Categories', site.img_cat)
     List(site.url + 'video?o=cm')
