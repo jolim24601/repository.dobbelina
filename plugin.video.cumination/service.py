@@ -177,6 +177,13 @@ class CuminationMonitor(xbmc.Monitor):
 
 def run():
     _sync_keymap_from_settings()
+    proxy = None
+    try:
+        from resources.lib import mega_proxy
+        proxy = mega_proxy.MegaProxyServer()
+        proxy.start()
+    except Exception as e:
+        xbmc.log("@@@@Cumination service mega proxy error: {}".format(e), xbmc.LOGWARNING)
     monitor = CuminationMonitor()
     try:
         while not monitor.abortRequested():
@@ -184,6 +191,8 @@ def run():
                 break
     finally:
         monitor.shutdown()
+        if proxy is not None:
+            proxy.stop()
 
 
 if __name__ == "__main__":

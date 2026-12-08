@@ -18,9 +18,9 @@
 
 import html as html_module
 import re
-from six.moves import urllib_parse
+from six.moves import urllib_parse, urllib_request
 import xbmc
-from resources.lib import jsunpack, utils
+from resources.lib import jsunpack, mega_proxy, utils
 from resources.lib.adultsite import AdultSite
 
 site = AdultSite(
@@ -50,6 +50,55 @@ def _extract_entry_content(page_html):
 
 def _is_logged_in():
     return utils.addon.getSetting('bjlogged') == 'true'
+
+
+def _has_wp_login_cookie():
+    try:
+        for c in utils.cj:
+            if 'blackedjav' in (c.domain or '').lower() and (c.name or '').startswith('wordpress_logged_in_'):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _post_login_form(url, form_data):
+    """POST WooCommerce login using the same browser identity/opener as _cf_direct_fetch."""
+    post_headers = {
+        'Referer': url,
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Content-Type': 'application/x-www-form-urlencoded',
+    }
+    saved_ua = None
+    try:
+        cf_ident = utils._cf_get_identity('blackedjav.com')
+        if isinstance(cf_ident, dict) and cf_ident.get('user_agent'):
+            saved_ua = cf_ident['user_agent']
+            post_headers['User-Agent'] = saved_ua
+    except Exception:
+        pass
+
+    if saved_ua:
+        try:
+            encoded = urllib_parse.urlencode(form_data).encode('utf-8')
+            req = urllib_request.Request(url, data=encoded, headers=post_headers)
+            direct_opener = urllib_request.build_opener(urllib_request.HTTPCookieProcessor(utils.cj))
+            resp = direct_opener.open(req, timeout=20)
+            try:
+                body = utils._cf_decode_response(resp)
+            finally:
+                resp.close()
+            try:
+                utils.cj.save(utils.cookiePath, ignore_discard=True)
+            except Exception:
+                pass
+            if body and not utils._cf_is_challenge(body):
+                return body
+        except Exception as exc:
+            utils.kodilog('BlackedJAV: direct login POST fallback: {0}'.format(exc))
+
+    return utils._postHtml(url, form_data=form_data, headers=post_headers)
 
 
 def _normalize_url(raw_url):
@@ -259,24 +308,49 @@ def _resolve_mixdrop(embed_url):
 
 def _is_login_gated(page_html):
     """Check only entry-content (not page CSS/head) for membership login walls."""
+    if not page_html:
+        return False
     scope = _extract_entry_content(page_html)
     scope_no_style = re.sub(r'<style[^>]*>.*?</style>', '', scope, flags=re.DOTALL | re.IGNORECASE)
     low = scope_no_style.lower()
     return (
         'woocommerce-form-login' in low
-        or 'class="pmpro_content_message' in low
-        or "class='pmpro_content_message" in low
+        or 'pmpro_content_message' in low
+        or 'pmpro-no-access' in low
+        or 'pmpro_card' in low
         or 'this content is for' in low
+        or 'members only' in low
         or 'please log in' in low
         or 'must be logged in' in low
+        or 'membership-levels' in low
     )
 
 
+def _extract_mega_urls(video_html):
+    """Extract Mega.nz download links and embed iframes from entry-content, deduped by file_id."""
+    scope = _extract_entry_content(video_html)
+    out = []
+    seen_ids = set()
+    for pat in (
+        r'https?://(?:www\.)?mega\.(?:nz|co\.nz)/(?:file|embed)/([A-Za-z0-9_-]+)#([A-Za-z0-9_-]+)',
+        r'https?://(?:www\.)?mega\.(?:nz|co\.nz)/#!([A-Za-z0-9_-]+)!([A-Za-z0-9_-]+)',
+    ):
+        for m in re.finditer(pat, scope, re.IGNORECASE):
+            file_id, key_b64 = m.group(1), m.group(2)
+            if file_id in seen_ids:
+                continue
+            seen_ids.add(file_id)
+            out.append('https://mega.nz/file/{0}#{1}'.format(file_id, key_b64))
+    return out
+
+
 def _expand_resolveurl_mirrors(iframe_urls):
-    """Keep original iframe URLs plus known ResolveURL-compatible MixDrop aliases."""
+    """Keep original non-Mega iframe URLs plus known ResolveURL-compatible MixDrop aliases."""
     out = []
     seen = set()
     for u in iframe_urls:
+        if 'mega.nz' in u.lower() or 'mega.co.nz' in u.lower():
+            continue
         if u not in seen:
             seen.add(u)
             out.append(u)
@@ -451,16 +525,10 @@ def BJLogin(logged=True):
             '_wp_http_referer': referer,
             'login': 'Log in',
         }
-        post_headers = {'Referer': LOGIN_URL}
         try:
-            cf_ident = utils._cf_get_identity('blackedjav.com')
-            if isinstance(cf_ident, dict) and cf_ident.get('user_agent'):
-                post_headers['User-Agent'] = cf_ident['user_agent']
-        except Exception:
-            pass
-        try:
-            response = utils._postHtml(LOGIN_URL, form_data=form_data, headers=post_headers)
-        except Exception:
+            response = _post_login_form(LOGIN_URL, form_data)
+        except Exception as exc:
+            utils.kodilog('BlackedJAV: login POST failed: {0}'.format(exc))
             utils.notify('BlackedJAV Login', 'Login request failed')
             return
 
@@ -473,12 +541,15 @@ def BJLogin(logged=True):
                 utils.cache.cacheDelete('%get%')
             except Exception:
                 pass
+            utils.kodilog('BlackedJAV: login ok, wp_cookie={0}'.format(_has_wp_login_cookie()))
             utils.notify('BlackedJAV', 'Logged in as {0}'.format(bjuser))
         else:
+            utils.kodilog('BlackedJAV: login rejected, error_in_resp={0}'.format('woocommerce-error' in (response or '')))
             utils.notify('BlackedJAV Login Failed', 'Please check your username or password')
             utils.addon.setSetting('bjlogged', 'false')
-            utils.addon.setSetting('bjuser', '')
-            utils.addon.setSetting('bjpass', '')
+            if 'woocommerce-error' in (response or ''):
+                utils.addon.setSetting('bjuser', '')
+                utils.addon.setSetting('bjpass', '')
     else:
         clear = utils.selector('Clear stored BlackedJAV user & password?', ['Yes', 'No'], reverse=True)
         if not clear:
@@ -516,33 +587,48 @@ def Playvid(url, name, download=None):
 
     page_url = url
     direct_urls, iframe_urls = _extract_stream_sources(videohtml)
+    mega_urls = _extract_mega_urls(videohtml)
 
-    # Premium/uncensored posts link to a separate membership page containing the player
-    if not direct_urls and not iframe_urls:
+    # Premium/uncensored posts link to a separate membership page containing the player + Mega download
+    if not direct_urls and not iframe_urls and not mega_urls:
         member_url = _extract_membership_url(videohtml, url)
         if member_url:
-            vp.progress.update(45, '[CR]Loading membership page[CR]')
+            vp.progress.update(40, '[CR]Loading membership page[CR]')
             page_url = member_url
             try:
                 videohtml = utils._getHtml(member_url, url)
-            except Exception:
+            except Exception as exc:
+                utils.kodilog('BlackedJAV: member_url fetch failed: {0}'.format(exc))
                 videohtml = ''
 
             direct_urls, iframe_urls = _extract_stream_sources(videohtml)
+            mega_urls = _extract_mega_urls(videohtml)
 
-            # Only re-login if NO playable streams were found AND entry-content actually shows a login wall
-            if not direct_urls and not iframe_urls and _is_login_gated(videohtml):
-                if _is_logged_in() and utils.addon.getSetting('bjuser') and utils.addon.getSetting('bjpass'):
-                    BJLogin(logged=False)
-                    try:
-                        videohtml = utils._getHtml(member_url, url)
-                    except Exception:
-                        videohtml = ''
-                    direct_urls, iframe_urls = _extract_stream_sources(videohtml)
+            # If membership page returned no streams at all, refresh login ONCE if credentials are saved
+            has_creds = bool(utils.addon.getSetting('bjuser') and utils.addon.getSetting('bjpass'))
+            if not direct_urls and not iframe_urls and not mega_urls and has_creds:
+                utils.kodilog('BlackedJAV: no sources on member page (wp_cookie={0}, len={1}), refreshing login'.format(
+                    _has_wp_login_cookie(), len(videohtml)
+                ))
+                vp.progress.update(50, '[CR]Refreshing BlackedJAV login[CR]')
+                BJLogin(logged=False)
+                try:
+                    videohtml = utils._getHtml(member_url, url)
+                except Exception as exc:
+                    utils.kodilog('BlackedJAV: member_url retry failed: {0}'.format(exc))
+                    videohtml = ''
+                direct_urls, iframe_urls = _extract_stream_sources(videohtml)
+                mega_urls = _extract_mega_urls(videohtml)
 
-            if not direct_urls and not iframe_urls and _is_login_gated(videohtml):
+            if not direct_urls and not iframe_urls and not mega_urls:
+                utils.kodilog('BlackedJAV: still no sources on {0} (len={1}, wp_cookie={2}, gated={3})'.format(
+                    member_url, len(videohtml), _has_wp_login_cookie(), _is_login_gated(videohtml)
+                ))
                 vp.progress.close()
-                utils.notify('BlackedJAV', 'Membership login required — use Login in BlackedJAV menu')
+                if not has_creds or _is_login_gated(videohtml):
+                    utils.notify('BlackedJAV', 'Membership login required — use Login in BlackedJAV menu')
+                else:
+                    utils.notify('BlackedJAV', 'No playable video sources found on page')
                 return
 
     subtitle_url = _extract_subtitle_url(videohtml)
@@ -558,19 +644,32 @@ def Playvid(url, name, download=None):
         )
         return
 
-    if iframe_urls:
+    # Stream Mega download/embed link directly via local AES-128-CTR Range proxy (full quality + seeking)
+    if mega_urls:
+        vp.progress.update(65, '[CR]Preparing Mega stream[CR]')
+        for mega_url in mega_urls:
+            proxy_url = mega_proxy.build_proxy_url(mega_url)
+            if proxy_url:
+                utils.kodilog('BlackedJAV: playing via local Mega proxy')
+                vp.progress.close()
+                utils.playvid(proxy_url, name, download, subtitle=subtitle_url, IA_check='skip')
+                return
+        utils.kodilog('BlackedJAV: Mega stream unavailable, falling back to mirror embeds')
+
+    non_mega_iframes = [u for u in iframe_urls if 'mega.nz' not in u.lower() and 'mega.co.nz' not in u.lower()]
+    if non_mega_iframes:
         # Try direct MixDrop unpacking first (handles newer mxdrop.sx mirrors even if ResolveURL lags)
-        for iframe_url in iframe_urls:
+        for iframe_url in non_mega_iframes:
             if MIXDROP_HOST_RE.match(iframe_url):
-                vp.progress.update(65, '[CR]Resolving MixDrop stream[CR]')
+                vp.progress.update(75, '[CR]Resolving MixDrop stream[CR]')
                 resolved = _resolve_mixdrop(iframe_url)
                 if resolved:
                     vp.progress.close()
                     utils.playvid(resolved, name, download, subtitle=subtitle_url)
                     return
 
-        vp.progress.update(75, '[CR]Resolving embedded stream[CR]')
-        vp.play_from_link_list(_expand_resolveurl_mirrors(iframe_urls))
+        vp.progress.update(80, '[CR]Resolving embedded stream[CR]')
+        vp.play_from_link_list(_expand_resolveurl_mirrors(non_mega_iframes))
     else:
         vp.progress.close()
         utils.notify('BlackedJAV', 'No playable video sources found on page')

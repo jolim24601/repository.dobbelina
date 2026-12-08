@@ -1,3 +1,7 @@
+[B]Version 1.1.228[/B]
+- BlackedJAV: Stream Mega download/embed links directly in Kodi via a local AES-128-CTR HTTP Range proxy in service.py (full original HD quality, instant seeking, zero temp disk usage, automatic MixDrop fallback)
+- BlackedJAV: Fixed v1.1.227 regression where logged-out membership pages skipped auto-relogin due to narrow PMPro class matching; login POST now reuses the browser identity opener so session cookies persist cleanly
+
 [B]Version 1.1.227[/B]
 - BlackedJAV: Fixed false-positive re-login loop (pmpro_content_message appeared in page CSS) and matched saved browser User-Agent on login POST
 - BlackedJAV: Fixed MixDrop P.A.C.K.E.R. script extraction (nested parentheses in header) and added multi-mirror MixDrop unpacking
