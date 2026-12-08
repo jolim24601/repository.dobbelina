@@ -6,7 +6,9 @@ every site's parser, Min Video Length filter, Favorites, Recently Played, and
 double-tap Next/Previous video skipping.
 """
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import queue
+import threading
+import time
 
 from kodi_six import xbmc
 
@@ -15,8 +17,9 @@ from resources.lib.url_dispatcher import URL_Dispatcher
 
 url_dispatcher = URL_Dispatcher("multisearch")
 
-MAX_WORKERS = 6
+MAX_WORKERS = 8
 MAX_RESULTS_PER_SITE = 20
+SEARCH_DEADLINE = 8.0
 
 # Ordered list of (site_id, display_name, search_mode, search_base_url)
 SEARCH_SITES = (
@@ -37,12 +40,18 @@ SEARCH_SITES = (
 SEARCH_SITES_BY_ID = {entry[0]: entry for entry in SEARCH_SITES}
 
 
+DEFAULT_SITE_IDS = (
+    "pornhub", "xvideos", "xhamster", "spankbang", "eporner",
+    "porntrex", "xnxx", "tnaflix", "hqporner", "txxx", "missav",
+)
+
+
 def get_selected_site_ids():
     raw = (basics.get_setting("multi_search_sites") or "").strip()
     if not raw:
-        return [entry[0] for entry in SEARCH_SITES]
+        return list(DEFAULT_SITE_IDS)
     chosen = [sid for sid in raw.split(",") if sid in SEARCH_SITES_BY_ID]
-    return chosen if chosen else [entry[0] for entry in SEARCH_SITES]
+    return chosen if chosen else list(DEFAULT_SITE_IDS)
 
 
 def interleave_site_results(per_site_items, max_per_site=MAX_RESULTS_PER_SITE):
@@ -81,8 +90,15 @@ def _search_single_site(entry, keyword):
         return site_id, site_title, [], str(exc)
 
 
-def run_parallel_search(keyword, site_ids=None, progress_cb=None, is_canceled_cb=None, runner=None):
-    """Search across all selected sites concurrently and return interleaved results."""
+def run_parallel_search(
+    keyword,
+    site_ids=None,
+    progress_cb=None,
+    is_canceled_cb=None,
+    runner=None,
+    deadline_sec=SEARCH_DEADLINE,
+):
+    """Search across all selected sites concurrently with a hard non-blocking deadline."""
     selected_ids = site_ids if site_ids is not None else get_selected_site_ids()
     entries = [SEARCH_SITES_BY_ID[sid] for sid in selected_ids if sid in SEARCH_SITES_BY_ID]
     if not entries:
@@ -100,22 +116,49 @@ def run_parallel_search(keyword, site_ids=None, progress_cb=None, is_canceled_cb
     results_by_id = {}
     completed = 0
     total = len(entries)
+    deadline = time.monotonic() + deadline_sec
 
-    with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, max(1, total))) as pool:
-        future_map = {
-            pool.submit(exec_fn, entry, keyword): entry
-            for entry in entries
-        }
-        for future in as_completed(future_map):
-            if is_canceled_cb and is_canceled_cb():
-                for pending in future_map:
-                    pending.cancel()
-                break
-            site_id, site_title, items, err = future.result()
-            completed += 1
-            results_by_id[site_id] = (site_title, items)
-            if progress_cb:
-                progress_cb(completed, total, site_title, len(items))
+    work_q = queue.Queue()
+    done_q = queue.Queue()
+    cancel_evt = threading.Event()
+    for entry in entries:
+        work_q.put(entry)
+
+    def _worker():
+        while not cancel_evt.is_set():
+            try:
+                entry = work_q.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                res = exec_fn(entry, keyword)
+            except Exception as exc:
+                res = (entry[0], entry[1], [], str(exc))
+            done_q.put(res)
+
+    num_workers = min(MAX_WORKERS, max(1, total))
+    for _ in range(num_workers):
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+
+    while completed < total:
+        if is_canceled_cb and is_canceled_cb():
+            cancel_evt.set()
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            cancel_evt.set()
+            break
+        try:
+            site_id, site_title, items, err = done_q.get(timeout=min(0.2, remaining))
+        except queue.Empty:
+            continue
+        completed += 1
+        results_by_id[site_id] = (site_title, items)
+        if progress_cb:
+            progress_cb(completed, total, site_title, len(items))
+
+    cancel_evt.set()
 
     # Preserve configured site ordering before interleaving
     ordered = [

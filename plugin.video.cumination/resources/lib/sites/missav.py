@@ -44,14 +44,14 @@ def get_headers(url):
     }
 
 
-def establish_session():
+def establish_session(timeout=20):
     global session_established
     if session_established:
         return True
     try:
         headers = get_headers(site.url)
         request = urllib_request.Request(site.url, headers=headers)
-        opener.open(request, timeout=20)
+        opener.open(request, timeout=timeout)
         session_established = True
         return True
     except Exception:
@@ -61,24 +61,29 @@ def establish_session():
 
 def make_request(url, data=None, max_retries=3):
     global session_established
+    from resources.lib import basics
+    capturing = basics.is_capturing()
+    req_timeout = 6 if capturing else 20
+    retries = 1 if capturing else max_retries
+
     if not session_established:
-        if not establish_session():
+        if not establish_session(timeout=req_timeout):
             return ""
 
     headers = get_headers(url)
-    for attempt in range(max_retries):
+    for attempt in range(retries):
         try:
             request = urllib_request.Request(url, data=data, headers=headers)
-            with opener.open(request, timeout=20) as response:
+            with opener.open(request, timeout=req_timeout) as response:
                 return response.read().decode('utf-8', errors='ignore')
         except urllib_request.HTTPError as e:
-            if e.code == 403:
+            if e.code == 403 and not capturing:
                 session_established = False
-                if not establish_session():
+                if not establish_session(timeout=req_timeout):
                     break
         except Exception:
             pass
-        if attempt < max_retries - 1:
+        if attempt < retries - 1:
             xbmc.sleep(3000)
     return ""
 

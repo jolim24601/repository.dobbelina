@@ -1,3 +1,6 @@
+[B]Version 1.1.222[/B]
+- Multi-Site Search: Bypassed StorageServer/Cloudflare retries/cookie writes during parallel capture, added 6s per-request timeout + hard 8s non-blocking deadline so hung sites never freeze search or Cancel
+
 [B]Version 1.1.221[/B]
 - Main Menu: Added parallel "Multi-Site Search" across 12 major sites (PornHub, xVideos, xHamster, SpankBang, Eporner, PornTrex, XNXX, T'nAflix, HQPorner, TXXX, MissAV, JavGuru) with customizable site selection and interleaved results
 

@@ -905,16 +905,23 @@ def PlayStream(name, url):
 
 
 def getHtml(url, referer='', headers=None, NoCookie=None, data=None, error='return', ignoreCertificateErrors=False):
+    from resources.lib import basics as _basics
+    if _basics.is_capturing():
+        return _getHtml(url, referer, headers, NoCookie, data, error, ignoreCertificateErrors)
     return cache.cacheFunction(_getHtml, url, referer, headers, NoCookie, data, error, ignoreCertificateErrors)
 
 
 def _getHtml(url, referer='', headers=None, NoCookie=None, data=None, error='return', ignoreCertificateErrors=False):
+    from resources.lib import basics as _basics
+    capturing = _basics.is_capturing()
+    req_timeout = 6 if capturing else 30
     # Reuse a valid FlareSolverr browser identity before entering the stock
     # request/fallback path.  This is deliberately limited to ordinary GETs.
     cf_request_url = url
     cf_host = _cf_host(cf_request_url)
     cf_eligible = bool(
-        cf_host
+        not capturing
+        and cf_host
         and str(cf_request_url).lower().startswith(('http://', 'https://'))
         and not NoCookie
         and not data
@@ -949,7 +956,9 @@ def _getHtml(url, referer='', headers=None, NoCookie=None, data=None, error='ret
             data = urllib_parse.urlencode(data)
         data = data if PY2 else six.b(data)
     if headers is None:
-        headers = base_hdrs
+        headers = dict(base_hdrs)
+    else:
+        headers = dict(headers)
     if 'User-Agent' not in headers.keys():
         headers.update({'User-Agent': USER_AGENT})
 
@@ -963,10 +972,12 @@ def _getHtml(url, referer='', headers=None, NoCookie=None, data=None, error='ret
             ctx = ssl.create_default_context()
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
-            response = urlopen(req, timeout=30, context=ctx)
+            response = urlopen(req, timeout=req_timeout, context=ctx)
         else:
-            response = urlopen(req, timeout=30)
+            response = urlopen(req, timeout=req_timeout)
     except urllib_error.HTTPError as e:
+        if capturing:
+            return ''
         if error is True:
             response = e
         else:
@@ -1077,7 +1088,7 @@ def _getHtml(url, referer='', headers=None, NoCookie=None, data=None, error='ret
     else:
         result = result.decode('latin-1', errors='ignore') if PY3 else result.encode('utf-8')
 
-    if not NoCookie:
+    if not NoCookie and not capturing:
         # Cope with problematic timestamp values on RPi on OpenElec 4.2.1
         try:
             cj.save(cookiePath, ignore_discard=True)
