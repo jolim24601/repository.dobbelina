@@ -373,6 +373,12 @@ def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noD
     if not noDownload:
         contextMenuItems.append(('[COLOR hotpink]Download Video[/COLOR]', 'RunPlugin(' + dwnld + ')'))
 
+    suggest_url = (sys.argv[0]
+                   + "?mode=multisearch.Suggest"
+                   + "&url=" + urllib_parse.quote_plus(url)
+                   + "&name=" + urllib_parse.quote_plus(name))
+    contextMenuItems.append(('[COLOR deepskyblue]Search suggested terms...[/COLOR]', 'RunPlugin(' + suggest_url + ')'))
+
     add_keyword_url = (sys.argv[0]
                        + "?mode=" + str('utils.addKeywordFromContext')
                        + "&name=" + urllib_parse.quote_plus(name))

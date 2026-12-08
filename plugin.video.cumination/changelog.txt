@@ -1,3 +1,6 @@
+[B]Version 1.1.223[/B]
+- Context Menu: Added "Search suggested terms..." on every video (suggests performers/models, studios, tags, JAV codes, and title phrases from page metadata & title and launches Multi-Site Search in 1 click)
+
 [B]Version 1.1.222[/B]
 - Multi-Site Search: Bypassed StorageServer/Cloudflare retries/cookie writes during parallel capture, added 6s per-request timeout + hard 8s non-blocking deadline so hung sites never freeze search or Cancel
 
