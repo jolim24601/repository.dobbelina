@@ -1,3 +1,6 @@
+[B]Version 1.1.236[/B]
+- Multi-Site Search: Added automatic Next Page pagination (Page 2, Page 3, ...) across all selected sites by capturing each site's native Next Page link in parallel
+
 [B]Version 1.1.235[/B]
 - BlackedJAV: Download .srt subtitles locally via Cumination's HTTP client so Kodi doesn't hit 403 loading English subtitles directly from blackedjav.com
 - BlackedJAV: Log exact urllib Cookie header probe, opener cookiejar match, login POST path, and cookie value suffix to pinpoint why WordPress login POST didn't rotate cookie TTLs

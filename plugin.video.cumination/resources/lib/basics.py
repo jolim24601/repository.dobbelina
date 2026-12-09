@@ -66,13 +66,23 @@ _capture_tls = threading.local()
 def start_capture():
     items = []
     _capture_tls.items = items
+    _capture_tls.dirs = []
     return items
 
 
 def stop_capture():
     items = getattr(_capture_tls, 'items', None)
     _capture_tls.items = None
+    _capture_tls.dirs = None
     return items if items is not None else []
+
+
+def stop_capture_with_dirs():
+    items = getattr(_capture_tls, 'items', None)
+    dirs = getattr(_capture_tls, 'dirs', None)
+    _capture_tls.items = None
+    _capture_tls.dirs = None
+    return (items if items is not None else []), (dirs if dirs is not None else [])
 
 
 def is_capturing():
@@ -429,6 +439,18 @@ def get_resolution(quality):
 def addDir(name, url, mode, iconimage=None, page=None, channel=None, section=None, keyword='', Folder=True, about=None,
            custom=False, list_avail=True, listitem_id=None, custom_list=False, contextm=None, desc=''):
     if is_capturing():
+        dirs = getattr(_capture_tls, 'dirs', None)
+        if dirs is not None and Folder and url and mode:
+            dirs.append({
+                'name': name or '',
+                'url': url,
+                'mode': str(mode),
+                'iconimage': iconimage or '',
+                'page': page,
+                'channel': channel,
+                'section': section,
+                'keyword': keyword or '',
+            })
         return True
     u = (sys.argv[0]
          + "?url=" + urllib_parse.quote_plus(url)

@@ -6,8 +6,10 @@ every site's parser, Min Video Length filter, Favorites, Recently Played, and
 double-tap Next/Previous video skipping.
 """
 
+import hashlib
 import html as html_module
 import json
+import os
 import queue
 import re
 import threading
@@ -24,6 +26,7 @@ url_dispatcher = URL_Dispatcher("multisearch")
 MAX_WORKERS = 8
 MAX_RESULTS_PER_SITE = 20
 SEARCH_DEADLINE = 8.0
+MAX_SAVED_PAGE_STATES = 24
 
 # Ordered list of (site_id, display_name, search_mode, search_base_url)
 SEARCH_SITES = (
@@ -84,62 +87,176 @@ def interleave_site_results(per_site_items, max_per_site=MAX_RESULTS_PER_SITE):
     return merged
 
 
-def _search_single_site(entry, keyword):
-    site_id, site_title, search_mode, base_url = entry
+def _extract_next_dir(dirs):
+    """Pick the first 'Next Page' directory captured from a site listing, if any."""
+    if not dirs:
+        return None
+    fallback = None
+    for d in dirs:
+        raw_name = d.get("name") or ""
+        clean_name = fav_categories._KODI_TAG_RE.sub("", raw_name).strip().lower()
+        icon = (d.get("iconimage") or "").lower()
+        if "next page" in clean_name:
+            return d
+        if fallback is None and "next" in clean_name and icon.endswith("cum-next.png"):
+            fallback = d
+    return fallback
+
+
+def _page_state_path():
+    return os.path.join(basics.profileDir, "multi_search_pages.json")
+
+
+def _make_search_token(keyword, site_ids):
+    raw = "{}|{}|{}".format(keyword, ",".join(site_ids), int(time.time() * 1000))
+    return hashlib.md5(raw.encode("utf-8", errors="ignore")).hexdigest()[:12]
+
+
+def _save_next_page_state(token, next_page_num, keyword, next_targets):
+    """Persist next-page targets atomically so Back / Page 2 / Page 3 work cleanly."""
+    if not token or not next_targets:
+        return
+    path = _page_state_path()
+    store = {}
+    try:
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    store = loaded
+    except Exception:
+        store = {}
+
+    key = "{}:{}".format(token, int(next_page_num))
+    store[key] = {
+        "ts": int(time.time()),
+        "keyword": keyword,
+        "page": int(next_page_num),
+        "targets": next_targets,
+    }
+
+    if len(store) > MAX_SAVED_PAGE_STATES:
+        ordered_keys = sorted(store.keys(), key=lambda k: store[k].get("ts", 0))
+        for old_k in ordered_keys[:-MAX_SAVED_PAGE_STATES]:
+            store.pop(old_k, None)
+
+    tmp = path + ".tmp"
+    try:
+        parent = os.path.dirname(path)
+        if parent and not os.path.isdir(parent):
+            os.makedirs(parent)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(store, f)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+
+
+def _load_next_page_state(token, page_num):
+    path = _page_state_path()
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            store = json.load(f)
+        if not isinstance(store, dict):
+            return None
+        return store.get("{}:{}".format(token, int(page_num)))
+    except Exception:
+        return None
+
+
+def _dispatch_target(target):
+    """Run a single site search/page dispatch and return (site_id, site_title, items, next_target, err)."""
+    site_id = target["site_id"]
+    site_title = target["site_title"]
+    mode = target["mode"]
+    queries = {"url": target["url"]}
+    for opt_key in ("page", "channel", "section", "keyword"):
+        val = target.get(opt_key)
+        if val is not None and val != "":
+            queries[opt_key] = str(val)
+
     basics.start_capture()
     try:
-        URL_Dispatcher.dispatch(search_mode, {"url": base_url, "keyword": keyword})
-        items = basics.stop_capture()
-        return site_id, site_title, items, None
+        URL_Dispatcher.dispatch(mode, queries)
+        items, dirs = basics.stop_capture_with_dirs()
+        next_dir = _extract_next_dir(dirs)
+        next_target = None
+        if next_dir:
+            next_target = {
+                "site_id": site_id,
+                "site_title": site_title,
+                "mode": next_dir["mode"],
+                "url": next_dir["url"],
+                "page": next_dir.get("page"),
+                "channel": next_dir.get("channel"),
+                "section": next_dir.get("section"),
+                "keyword": next_dir.get("keyword") or "",
+            }
+        return site_id, site_title, items, next_target, None
     except Exception as exc:
-        basics.stop_capture()
-        return site_id, site_title, [], str(exc)
+        basics.stop_capture_with_dirs()
+        return site_id, site_title, [], None, str(exc)
 
 
-def run_parallel_search(
-    keyword,
-    site_ids=None,
+def _search_single_site(entry, keyword):
+    site_id, site_title, search_mode, base_url = entry
+    target = {
+        "site_id": site_id,
+        "site_title": site_title,
+        "mode": search_mode,
+        "url": base_url,
+        "keyword": keyword,
+    }
+    return _dispatch_target(target)
+
+
+def run_parallel_targets(
+    targets,
     progress_cb=None,
     is_canceled_cb=None,
     runner=None,
     deadline_sec=SEARCH_DEADLINE,
 ):
-    """Search across all selected sites concurrently with a hard non-blocking deadline."""
-    selected_ids = site_ids if site_ids is not None else get_selected_site_ids()
-    entries = [SEARCH_SITES_BY_ID[sid] for sid in selected_ids if sid in SEARCH_SITES_BY_ID]
-    if not entries:
-        return [], 0, 0
+    """Execute a list of site dispatch targets concurrently with a hard non-blocking deadline."""
+    if not targets:
+        return [], 0, 0, []
 
-    # Pre-load selected site modules on main thread before fanning out threads
     if runner is None:
-        for _, _, search_mode, _ in entries:
+        for target in targets:
             try:
-                site_loader.ensure_mode_loaded(search_mode)
+                site_loader.ensure_mode_loaded(target["mode"])
             except Exception:
                 pass
 
-    exec_fn = runner or _search_single_site
+    exec_fn = runner or _dispatch_target
     results_by_id = {}
+    next_by_id = {}
     completed = 0
-    total = len(entries)
+    total = len(targets)
     deadline = time.monotonic() + deadline_sec
 
     work_q = queue.Queue()
     done_q = queue.Queue()
     cancel_evt = threading.Event()
-    for entry in entries:
-        work_q.put(entry)
+    for target in targets:
+        work_q.put(target)
 
     def _worker():
         while not cancel_evt.is_set():
             try:
-                entry = work_q.get_nowait()
+                target = work_q.get_nowait()
             except queue.Empty:
                 return
             try:
-                res = exec_fn(entry, keyword)
+                res = exec_fn(target)
             except Exception as exc:
-                res = (entry[0], entry[1], [], str(exc))
+                res = (target["site_id"], target["site_title"], [], None, str(exc))
             done_q.put(res)
 
     num_workers = min(MAX_WORKERS, max(1, total))
@@ -156,11 +273,18 @@ def run_parallel_search(
             cancel_evt.set()
             break
         try:
-            site_id, site_title, items, err = done_q.get(timeout=min(0.2, remaining))
+            res = done_q.get(timeout=min(0.2, remaining))
         except queue.Empty:
             continue
+        if len(res) == 4:
+            site_id, site_title, items, err = res
+            next_target = None
+        else:
+            site_id, site_title, items, next_target, err = res
         completed += 1
         results_by_id[site_id] = (site_title, items)
+        if next_target:
+            next_by_id[site_id] = next_target
         if progress_cb:
             progress_cb(completed, total, site_title, len(items))
 
@@ -168,13 +292,60 @@ def run_parallel_search(
 
     # Preserve configured site ordering before interleaving
     ordered = [
-        results_by_id[entry[0]]
-        for entry in entries
-        if entry[0] in results_by_id
+        results_by_id[target["site_id"]]
+        for target in targets
+        if target["site_id"] in results_by_id
+    ]
+    next_targets = [
+        next_by_id[target["site_id"]]
+        for target in targets
+        if target["site_id"] in next_by_id
     ]
     sites_with_hits = sum(1 for _, items in ordered if items)
     merged = interleave_site_results(ordered)
-    return merged, sites_with_hits, len(entries)
+    return merged, sites_with_hits, len(targets), next_targets
+
+
+def run_parallel_search(
+    keyword,
+    site_ids=None,
+    progress_cb=None,
+    is_canceled_cb=None,
+    runner=None,
+    deadline_sec=SEARCH_DEADLINE,
+    return_next=False,
+):
+    """Search across all selected sites concurrently with a hard non-blocking deadline."""
+    selected_ids = site_ids if site_ids is not None else get_selected_site_ids()
+    entries = [SEARCH_SITES_BY_ID[sid] for sid in selected_ids if sid in SEARCH_SITES_BY_ID]
+    if not entries:
+        return ([], 0, 0, []) if return_next else ([], 0, 0)
+
+    targets = [
+        {
+            "site_id": e[0],
+            "site_title": e[1],
+            "mode": e[2],
+            "url": e[3],
+            "keyword": keyword,
+        }
+        for e in entries
+    ]
+    wrapped_runner = None
+    if runner is not None:
+        entry_by_id = {e[0]: e for e in entries}
+        wrapped_runner = lambda target: runner(entry_by_id[target["site_id"]], keyword)
+
+    merged, sites_with_hits, total_sites, next_targets = run_parallel_targets(
+        targets,
+        progress_cb=progress_cb,
+        is_canceled_cb=is_canceled_cb,
+        runner=wrapped_runner,
+        deadline_sec=deadline_sec,
+    )
+    if return_next:
+        return merged, sites_with_hits, total_sites, next_targets
+    return merged, sites_with_hits, total_sites
 
 
 MAX_SUGGESTIONS = 18
@@ -439,31 +610,7 @@ def Main():
     basics.searchDir("multi", "multisearch.Search")
 
 
-@url_dispatcher.register()
-def Search(url="multi", keyword=None):
-    if not keyword:
-        Main()
-        return
-
-    progress = utils.progress
-    progress.create("Multi-Site Search", 'Searching "{}" across sites...'.format(keyword))
-
-    def on_progress(done, total, site_title, count):
-        pct = int((done * 100) / total) if total else 100
-        progress.update(
-            pct,
-            'Searching "{0}"... ({1}/{2}) {3}: {4} hits'.format(keyword, done, total, site_title, count),
-        )
-
-    try:
-        merged, sites_with_hits, total_sites = run_parallel_search(
-            keyword=keyword,
-            progress_cb=on_progress,
-            is_canceled_cb=progress.iscanceled,
-        )
-    finally:
-        progress.close()
-
+def _render_search_results(merged, keyword, token, page_num, next_targets):
     if not merged:
         utils.notify("Multi-Site Search", 'No results found for "{}"'.format(keyword))
         basics.eod(basics.addon_handle, False)
@@ -485,4 +632,89 @@ def Search(url="multi", keyword=None):
             quality=item["quality"],
         )
 
+    if next_targets:
+        next_page_num = int(page_num) + 1
+        _save_next_page_state(token, next_page_num, keyword, next_targets)
+        basics.addDir(
+            "[COLOR hotpink]Next Page...[/COLOR] (Page {0} · {1} sites)".format(
+                next_page_num, len(next_targets)
+            ),
+            token,
+            "multisearch.NextPage",
+            basics.cum_image("cum-next.png"),
+            page=next_page_num,
+            keyword=keyword,
+        )
+
     basics.eod(basics.addon_handle, True)
+
+
+@url_dispatcher.register()
+def Search(url="multi", keyword=None):
+    if not keyword:
+        Main()
+        return
+
+    selected_ids = get_selected_site_ids()
+    token = _make_search_token(keyword, selected_ids)
+
+    progress = utils.progress
+    progress.create("Multi-Site Search", 'Searching "{}" across sites...'.format(keyword))
+
+    def on_progress(done, total, site_title, count):
+        pct = int((done * 100) / total) if total else 100
+        progress.update(
+            pct,
+            'Searching "{0}"... ({1}/{2}) {3}: {4} hits'.format(keyword, done, total, site_title, count),
+        )
+
+    try:
+        merged, sites_with_hits, total_sites, next_targets = run_parallel_search(
+            keyword=keyword,
+            site_ids=selected_ids,
+            progress_cb=on_progress,
+            is_canceled_cb=progress.iscanceled,
+            return_next=True,
+        )
+    finally:
+        progress.close()
+
+    _render_search_results(merged, keyword, token, 1, next_targets)
+
+
+@url_dispatcher.register()
+def NextPage(url="", page=2, keyword=""):
+    try:
+        page_num = int(page)
+    except Exception:
+        page_num = 2
+
+    state = _load_next_page_state(url, page_num)
+    if not state or not state.get("targets"):
+        utils.notify("Multi-Site Search", "Page expired — please run search again")
+        basics.eod(basics.addon_handle, False)
+        return
+
+    kw = keyword or state.get("keyword") or ""
+    targets = state["targets"]
+
+    progress = utils.progress
+    progress.create("Multi-Site Search", 'Loading page {0} for "{1}"...'.format(page_num, kw))
+
+    def on_progress(done, total, site_title, count):
+        pct = int((done * 100) / total) if total else 100
+        progress.update(
+            pct,
+            'Page {0} "{1}"... ({2}/{3}) {4}: {5} hits'.format(page_num, kw, done, total, site_title, count),
+        )
+
+    try:
+        merged, sites_with_hits, total_sites, next_targets = run_parallel_targets(
+            targets,
+            progress_cb=on_progress,
+            is_canceled_cb=progress.iscanceled,
+        )
+    finally:
+        progress.close()
+
+    _render_search_results(merged, kw, url, page_num, next_targets)
