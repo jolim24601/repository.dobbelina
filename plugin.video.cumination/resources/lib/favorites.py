@@ -16,6 +16,8 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 '''
 
+import hashlib
+import random
 import sqlite3
 import datetime
 import os
@@ -106,6 +108,28 @@ def Refresh_images():
     xbmc.executebuiltin('Container.Refresh')
 
 
+def _reseed_random():
+    seed = random.SystemRandom().randint(1, 2147483647)
+    utils.addon.setSetting('fav_random_seed', str(seed))
+    basics.clear_settings_cache()
+    return seed
+
+
+def _get_random_seed():
+    raw = (basics.get_setting('fav_random_seed') or '').strip()
+    if raw.isdigit():
+        return int(raw)
+    return _reseed_random()
+
+
+def _stable_random_sort(rows, url_index, seed):
+    prefix = '{}:'.format(seed)
+    return sorted(
+        rows,
+        key=lambda r: hashlib.md5((prefix + (r[url_index] or '')).encode('utf-8', errors='ignore')).hexdigest(),
+    )
+
+
 @url_dispatcher.register()
 def List(url=1):
     page = int(url)
@@ -169,19 +193,29 @@ ELSE mode END domain FROM favorites ORDER BY rowid;"""
 
         else:
             if basics.addon.getSetting('custom_sites') == 'true':
-                sql = """SELECT domain, name, url, mode, image, duration, quality
-                        FROM __favorites f WHERE substr(f.mode, 1, instr(f.mode, '.') - 1) NOT IN
-                        (SELECT 'custom_' || cs.name || '_by_' || cs.author FROM custom_sites cs WHERE IFNULL(cs.enabled, 1) != 1)
-                        ORDER BY {} LIMIT {} OFFSET {}""".format(orders[favorder], items_per_page, offset)
-                count_sql = """SELECT COUNT(*) FROM __favorites f WHERE substr(f.mode, 1, instr(f.mode, '.') - 1) NOT IN
-                           (SELECT 'custom_' || cs.name || '_by_' || cs.author FROM custom_sites cs WHERE IFNULL(cs.enabled, 1) != 1)"""
+                where_clause = (
+                    "substr(f.mode, 1, instr(f.mode, '.') - 1) NOT IN "
+                    "(SELECT 'custom_' || cs.name || '_by_' || cs.author FROM custom_sites cs WHERE IFNULL(cs.enabled, 1) != 1)"
+                )
             else:
-                sql = """SELECT domain, name, url, mode, image, duration, quality FROM __favorites f
-                        WHERE mode NOT LIKE 'custom_%' ORDER BY {} LIMIT {} OFFSET {}""".format(orders[favorder], items_per_page, offset)
-                count_sql = "SELECT COUNT(*) FROM __favorites f WHERE mode NOT LIKE 'custom_%'"
+                where_clause = "mode NOT LIKE 'custom_%'"
 
-            c.execute(sql)
-            for (domain, name, url, mode, img, duration, quality) in c.fetchall():
+            if favorder == 'random':
+                sql = "SELECT domain, name, url, mode, image, duration, quality FROM __favorites f WHERE {} ORDER BY rowid".format(where_clause)
+                c.execute(sql)
+                all_rows = _stable_random_sort(c.fetchall(), 2, _get_random_seed())
+                total_items = len(all_rows)
+                page_rows = all_rows[offset:offset + items_per_page]
+            else:
+                sql = "SELECT domain, name, url, mode, image, duration, quality FROM __favorites f WHERE {} ORDER BY {} LIMIT {} OFFSET {}".format(
+                    where_clause, orders[favorder], items_per_page, offset
+                )
+                c.execute(sql)
+                page_rows = c.fetchall()
+                c.execute("SELECT COUNT(*) FROM __favorites f WHERE {}".format(where_clause))
+                total_items = c.fetchone()[0]
+
+            for (domain, name, url, mode, img, duration, quality) in page_rows:
                 duration = '' if duration is None else duration
                 quality = '' if quality is None else quality
                 site = mode.split('.')[0]
@@ -189,9 +223,7 @@ ELSE mode END domain FROM favorites ORDER BY rowid;"""
 
                 basics.addDownLink(display_name, url, mode, img, desc=display_name, stream='', fav='del', duration=duration, quality=quality)
 
-            c.execute(count_sql)
-            total_items = c.fetchone()[0]
-            pages = (total_items - 1) // items_per_page + 1
+            pages = (total_items - 1) // items_per_page + 1 if total_items else 1
             if total_items > offset + items_per_page:
                 basics.addDir('[COLOR orange]Next Page ({}/{})[/COLOR]'.format(page + 1, pages), str(page + 1), 'favorites.List', '')
 
@@ -603,13 +635,20 @@ def FavListSite(url, page=1):
     try:
         (mode, domain) = url.split('@')
 
-        c.execute("SELECT COUNT(*) FROM __favorites WHERE mode = ? and domain = ?", (mode, domain))
-        total_items = c.fetchone()[0]
-        pages = (total_items - 1) // items_per_page + 1
+        if favorder == 'random':
+            c.execute("SELECT name, url, mode, image, duration, quality FROM __favorites WHERE mode = ? and domain = ? ORDER BY rowid", (mode, domain))
+            all_rows = _stable_random_sort(c.fetchall(), 1, _get_random_seed())
+            total_items = len(all_rows)
+            pages = (total_items - 1) // items_per_page + 1 if total_items else 1
+            page_rows = all_rows[offset:offset + items_per_page]
+        else:
+            c.execute("SELECT COUNT(*) FROM __favorites WHERE mode = ? and domain = ?", (mode, domain))
+            total_items = c.fetchone()[0]
+            pages = (total_items - 1) // items_per_page + 1 if total_items else 1
+            c.execute("SELECT name, url, mode, image, duration, quality FROM __favorites WHERE mode = ? and domain = ? ORDER BY {} LIMIT ? OFFSET ?".format(orders[favorder]), (mode, domain, items_per_page, offset))
+            page_rows = c.fetchall()
 
-        c.execute("SELECT name, url, mode, image, duration, quality FROM __favorites WHERE mode = ? and domain = ? ORDER BY {} LIMIT ? OFFSET ?".format(orders[favorder]), (mode, domain, items_per_page, offset))
-
-        for (name, url, mode, img, duration, quality) in c.fetchall():
+        for (name, url, mode, img, duration, quality) in page_rows:
             duration = '' if duration is None else duration
             quality = '' if quality is None else quality
             site = mode.split('.')[0]
@@ -633,7 +672,10 @@ def Favorder():
     if input:
         favorder = input
         utils.addon.setSetting('favorder', favorder)
-        basics.clear_settings_cache()
+        if favorder == 'random':
+            _reseed_random()
+        else:
+            basics.clear_settings_cache()
         xbmc.executebuiltin('Container.Refresh')
 
 
