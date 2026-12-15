@@ -58,10 +58,34 @@ _settings_cache = {}
 _directory_items = []
 _queue_items = []
 _pending_prefetch = None
+_eod_called = False
 current_play_context = {}
 silent_skip = False
 skip_played = False
 _capture_tls = threading.local()
+
+
+def refresh_invocation(argv=None):
+    """Reset per-invocation state for Kodi's reuselanguageinvoker."""
+    global addon_handle, addon_sys, _pending_prefetch, _eod_called, current_play_context, silent_skip, skip_played
+    args = argv if argv is not None else sys.argv
+    addon_handle = int(args[1]) if len(args) > 1 and str(args[1]).lstrip('-').isdigit() else -1
+    if len(args) > 0 and str(args[0]).startswith('plugin://'):
+        addon_sys = args[0]
+    _settings_cache.clear()
+    del _directory_items[:]
+    del _queue_items[:]
+    _pending_prefetch = None
+    _eod_called = False
+    current_play_context = {}
+    silent_skip = False
+    skip_played = False
+    _capture_tls.items = None
+    _capture_tls.dirs = None
+    utils_mod = sys.modules.get('resources.lib.utils')
+    if utils_mod is not None:
+        utils_mod.addon_handle = addon_handle
+        utils_mod.addon_sys = addon_sys
 
 _NEXT_PAGE_LABEL_RE = re.compile(r'\bnext(?:\s+page)?\b', re.IGNORECASE)
 _KODI_FMT_RE = re.compile(r'\[/?[^\]]+\]')
@@ -267,9 +291,15 @@ def cum_image(filename, custom=False):
         return img
 
 
-def eod(handle=addon_handle, cache=True):
+def eod(handle=None, cache=True):
+    global _pending_prefetch, _eod_called
     if is_capturing():
         return
+    if _eod_called:
+        return
+    _eod_called = True
+    if handle is None:
+        handle = addon_handle
     if _queue_items:
         try:
             from resources.lib import play_queue
@@ -290,7 +320,6 @@ def eod(handle=addon_handle, cache=True):
             if currentskin == skin:
                 viewtype = viewno
     xbmcplugin.endOfDirectory(handle, cacheToDisc=cache)
-    global _pending_prefetch
     req = _pending_prefetch
     _pending_prefetch = None
     if req:

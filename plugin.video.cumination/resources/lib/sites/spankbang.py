@@ -23,16 +23,27 @@ from resources.lib import utils
 from resources.lib.adultsite import AdultSite
 
 site = AdultSite('spankbang', '[COLOR hotpink]SpankBang[/COLOR]', 'https://spankbang.party/', 'spankbang.png', 'spankbang')
-filterQ = utils.addon.getSetting("spankbang_quality") or 'All'
-filterL = utils.addon.getSetting("spankbang_length") or 'All'
-filterS = utils.addon.getSetting("spankbang_sort") or 'Most Recent'
 SORT_MAP = {'Most Recent': ('new_videos/1/', 'new'), 'Most Viewed': ('most_popular/1/', 'trending'), 'Top Rated': ('trending_videos/1/', 'top')}
-if filterS not in SORT_MAP:
-    filterS = 'Most Recent'
+
+
+def _get_filter_q():
+    return utils.addon.getSetting("spankbang_quality") or 'All'
+
+
+def _get_filter_l():
+    return utils.addon.getSetting("spankbang_length") or 'All'
+
+
+def _get_filter_s():
+    val = utils.addon.getSetting("spankbang_sort") or 'Most Recent'
+    return val if val in SORT_MAP else 'Most Recent'
 
 
 @site.register(default_mode=True)
 def Main():
+    filterS = _get_filter_s()
+    filterQ = _get_filter_q()
+    filterL = _get_filter_l()
     site.add_dir('[COLOR violet]Sort: [/COLOR] [COLOR orange]{}[/COLOR]'.format(filterS), '', 'FilterS', '', Folder=False)
     site.add_dir('[COLOR hotpink]Quality: [/COLOR] [COLOR orange]{}[/COLOR]'.format(filterQ), '', 'FilterQ', '', Folder=False)
     site.add_dir('[COLOR hotpink]Length: [/COLOR] [COLOR orange]{}[/COLOR]'.format(filterL), '', 'FilterL', '', Folder=False)
@@ -40,16 +51,18 @@ def Main():
     site.add_dir('[COLOR hotpink]Models[/COLOR]', site.url + 'pornstars_alphabet', 'Models_alphabet', site.img_models)
     site.add_dir('[COLOR hotpink]Search[/COLOR]', site.url + 's/', 'Search', site.img_search)
     List(site.url + SORT_MAP[filterS][0])
-    utils.eod()
 
 
 @site.register()
 def List(url):
+    filterS = _get_filter_s()
+    filterQ = _get_filter_q()
+    filterL = _get_filter_l()
     filtersQ = {'All': '', '4k': 'uhd', '1080p': 'fhd', '720p': 'hd'}
     filtersL = {'All': '', '10+min': 10, '20+min': 20, '40+min': 40}
     if '?' in url:
         url = url.split('?')[0]
-    url += '?o={}&q={}&d={}'.format(SORT_MAP[filterS][1], filtersQ[filterQ], filtersL[filterL])
+    url += '?o={}&q={}&d={}'.format(SORT_MAP[filterS][1], filtersQ.get(filterQ, ''), filtersL.get(filterL, ''))
     listhtml = utils.getHtml(url, '')
     # new video-item markup uses relative hrefs - absolutize them so Playvid gets a full URL
     listhtml = listhtml.replace('href="/', 'href="{}'.format(site.url))

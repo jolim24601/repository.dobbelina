@@ -830,8 +830,9 @@ def playvid(videourl, name, download=None, subtitle=None, IA_check='check'):
         if int(sys.argv[1]) == -1:
             xbmc.Player().play(videourl, listitem)
         else:
+            from resources.lib import basics as _basics_h
             listitem.setPath(str(videourl))
-            xbmcplugin.setResolvedUrl(addon_handle, True, listitem)
+            xbmcplugin.setResolvedUrl(_basics_h.addon_handle, True, listitem)
         try:
             from resources.lib import basics as _basics
             _basics.skip_played = True

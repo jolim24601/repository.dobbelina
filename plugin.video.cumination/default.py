@@ -33,8 +33,6 @@ from resources.lib.adultsite import AdultSite
 socket.setdefaulttimeout(60)
 
 addon = basics.addon
-content = 'movies' if basics.get_setting('content') == '0' else 'videos'
-xbmcplugin.setContent(basics.addon_handle, content)
 TRANSLATEPATH = xbmcvfs.translatePath if six.PY3 else xbmc.translatePath
 progress = utils.progress
 dialog = utils.dialog
@@ -167,6 +165,10 @@ else:
 def process_queries(argv):
     if sys.argv:
         argv = sys.argv
+    basics.refresh_invocation(argv)
+    if basics.addon_handle >= 0:
+        content = 'movies' if basics.get_setting('content') == '0' else 'videos'
+        xbmcplugin.setContent(basics.addon_handle, content)
     queries = utils.parse_query(argv[2])
     mode = queries.get('mode', None)
     basics.current_play_context = {
@@ -183,10 +185,10 @@ def process_queries(argv):
             from resources.lib import pin  # noqa: F401
     site_loader.ensure_mode_loaded(mode)
     widget = bool(queries.get('widget', ''))
-    if widget and mode:
+    if mode:
         ins = AdultSite.get_site_by_name(mode.split('.')[0])
         if ins:
-            ins.widget = True
+            ins.widget = widget
     url_dispatcher.dispatch(mode, queries)
 
 
@@ -207,4 +209,4 @@ if __name__ == '__main__':
     if pin_ok:
         if age:
             change()
-            sys.exit(main())
+            main()

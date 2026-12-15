@@ -23,8 +23,6 @@ except ImportError:
 from resources.lib import basics
 from resources.lib.basics import addDir, addDownLink, addImgLink, searchDir, cum_image, addon
 
-filter_listing = basics.get_setting('filter_listing') or None
-
 
 class URL_Dispatcher(object):
     func_registry = {}
@@ -69,9 +67,11 @@ class URL_Dispatcher(object):
             func_args = all_args.args[0:-len(all_args.defaults)] if all_args.defaults else all_args.args
             func_kwargs = all_args.args[len(func_args):] if all_args.defaults else []
 
-            if mode in self.__class__.func_registry:
-                message = 'Error: {} already registered as {}'.format(f, mode)
-                raise Exception(message)
+            if mode in self.__class__.func_registry and self.module_name != 'main':
+                existing = self.__class__.func_registry[mode]
+                if getattr(existing, '__module__', None) != getattr(f, '__module__', None):
+                    message = 'Error: {} already registered as {}'.format(f, mode)
+                    raise Exception(message)
 
             self.__class__.func_registry[mode.strip()] = f
             self.__class__.args_registry[mode] = func_args
@@ -89,6 +89,7 @@ class URL_Dispatcher(object):
 
     def add_download_link(self, name, url, mode, iconimage, desc='', stream=None, fav='add', noDownload=False, contextm=None, fanart=None, duration='', quality=''):
         mode = self.get_full_mode(mode)
+        filter_listing = basics.get_setting('filter_listing') or None
         if filter_listing:
             bypass_list = filter_listing.split(';')
             if any(x.lower() in name.lower() for x in bypass_list):
