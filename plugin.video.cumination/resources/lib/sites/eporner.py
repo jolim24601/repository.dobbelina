@@ -27,15 +27,44 @@ site = AdultSite('eporner', '[COLOR hotpink]Eporner[/COLOR]', 'https://www.eporn
 
 getinput = utils._get_keyboard
 lengthChoices = {'All': '', '0-15 min': 'duration_max=900', '15-30 min': 'duration_min=900&duration_max=1800', '30-60 min': 'duration_min=1800&duration_max=3600', '60+': 'duration_min=3600'}
-eplength = utils.addon.getSetting("eplength") or 'All'
 sortChoices = {'Most Recent': '', 'Most Viewed': 'SORT-most-viewed/', 'Top Rated': 'SORT-top-rated/'}
-epsort = utils.addon.getSetting("epsort") or 'Most Recent'
-if epsort not in sortChoices:
-    epsort = 'Most Recent'
+
+
+def _get_length():
+    val = utils.addon.getSetting("eplength") or 'All'
+    return val if val in lengthChoices else 'All'
+
+
+def _get_sort():
+    val = utils.addon.getSetting("epsort") or 'Most Recent'
+    return val if val in sortChoices else 'Most Recent'
+
+
+def _fix_ep_url(raw_url):
+    u = (raw_url or '').replace('&amp;', '&').strip()
+    if u.startswith('//'):
+        return 'https:' + u
+    if u.startswith('/'):
+        return site.url[:-1] + u
+    return u
+
+
+def _extract_next_page(html):
+    m = re.search(r"href=['\"]([^'\"]+)['\"][^>]*class=['\"][^'\"]*nmnext[^'\"]*['\"]", html, re.IGNORECASE)
+    if not m:
+        m = re.search(r"class=['\"][^'\"]*nmnext[^'\"]*['\"][^>]*href=['\"]([^'\"]+)['\"]", html, re.IGNORECASE)
+    if not m:
+        return None, ''
+    next_url = _fix_ep_url(m.group(1))
+    nums = re.findall(r'\d+', next_url.split('?', 1)[0])
+    page = nums[-1] if nums else ''
+    return next_url, page
 
 
 @site.register(default_mode=True)
 def Main():
+    epsort = _get_sort()
+    eplength = _get_length()
     site.add_dir('[COLOR violet]Sort: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(epsort), '', 'EPSort', '', Folder=False)
     site.add_dir('[COLOR hotpink]Length: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(eplength), '', 'EPLength', '', Folder=False)
     site.add_dir('[COLOR hotpink]Categories[/COLOR]', site.url + 'cats/', 'Categories', site.img_cat)
@@ -47,15 +76,30 @@ def Main():
         url = url + '?' + lengthChoices[eplength]
 
     List(url)
-    utils.eod()
 
 
 @site.register()
 def List(url):
+    url = url.replace('&amp;', '&')
+    listhtml = ''
     try:
-        listhtml = utils.getHtml(url, '')
-    except:
-        return None
+        listhtml = utils.getHtml(url, site.url)
+    except Exception:
+        listhtml = ''
+
+    # If StorageServer returned a stale empty/error response, retry once uncached
+    if not listhtml or 'data-vp=' not in listhtml:
+        try:
+            fresh = utils._getHtml(url, site.url)
+            if fresh:
+                listhtml = fresh
+        except Exception:
+            pass
+
+    if not listhtml:
+        utils.eod()
+        return
+
     vids = listhtml.split('data-vp=')
     for i, vid in enumerate(vids):
         if i == 0:
@@ -64,12 +108,12 @@ def List(url):
         if match:
             videopage, img, name, hd, duration = match[0]
             name = utils.cleantext(name)
-            site.add_download_link(name, site.url[:-1] + videopage, 'Playvid', img, name, duration=duration, quality=hd)
-    nextp = re.compile(r"href='([^']+)' class='nmnext' title='Next page'", re.DOTALL | re.IGNORECASE).findall(vids[-1])
-    if nextp:
-        nextp = nextp[0]
-        page = re.findall(r'\d+', nextp.split('?')[0])[-1]
-        site.add_dir('Next Page ({})'.format(page), site.url[:-1] + nextp, 'List', site.img_next)
+            site.add_download_link(name, _fix_ep_url(videopage), 'Playvid', img, name, duration=duration, quality=hd)
+
+    next_url, page = _extract_next_page(listhtml)
+    if next_url:
+        label = 'Next Page ({})'.format(page) if page else 'Next Page'
+        site.add_dir(label, next_url, 'List', site.img_next)
     utils.eod()
 
 
@@ -86,8 +130,7 @@ def EPSort():
 def EPLength():
     input = utils.selector('Select Length', lengthChoices.keys())
     if input:
-        eplength = input
-        utils.addon.setSetting('eplength', eplength)
+        utils.addon.setSetting('eplength', input)
         xbmc.executebuiltin('Container.Refresh')
 
 
@@ -96,34 +139,61 @@ def Playvid(url, name, download=None):
     vp = utils.VideoPlayer(name, download)
     vp.progress.update(25, "[CR]Loading video page[CR]")
     try:
-        listhtml = utils.getHtml(url, '')
-    except:
-        return None
-    embed = re.compile("vid = '(.+?)'.+?hash = '(.+?)'", re.DOTALL | re.IGNORECASE).findall(listhtml)[0]
-    vid = embed[0]
-    s = embed[1]
+        listhtml = utils._getHtml(url, site.url)
+    except Exception:
+        vp.progress.close()
+        return
+    embed_matches = re.compile("vid = '(.+?)'.+?hash = '(.+?)'", re.DOTALL | re.IGNORECASE).findall(listhtml or '')
+    if not embed_matches:
+        vp.progress.close()
+        utils.notify('Eporner', 'No playable video found')
+        return
+    vid, s = embed_matches[0]
     hash = ''.join((encode_base_n(int(s[lb:lb + 8], 16), 36) for lb in range(0, 32, 8)))
     jsonUrl = 'https://www.eporner.com/xhr/video/' + vid + '?hash=' + hash + '&domain=www.eporner.com&fallback=false&embed=true&supportedFormats=dash,mp4'
-    listJson = utils.getHtml(jsonUrl, '')
-    videoJson = json.loads(listJson)
+    try:
+        listJson = utils._getHtml(jsonUrl, url)
+        videoJson = json.loads(listJson)
+    except Exception:
+        vp.progress.close()
+        utils.notify('Eporner', 'Failed to load video sources')
+        return
     vp.progress.update(75, "[CR]Loading video page[CR]")
-    videoArray = {}
-    for (k, v) in videoJson['sources']['mp4'].items():
-        videoArray[k] = v['src']
-    videourl = utils.prefquality(videoArray, sort_by=lambda x: int(''.join([y for y in x if y.isdigit()])), reverse=True)
+    mp4_sources = (videoJson.get('sources') or {}).get('mp4') or {}
+    videoArray = {k: v['src'] for k, v in mp4_sources.items() if isinstance(v, dict) and v.get('src')}
+    if not videoArray:
+        vp.progress.close()
+        utils.notify('Eporner', 'No playable MP4 streams found')
+        return
+    videourl = utils.prefquality(videoArray, sort_by=lambda x: int(''.join([y for y in x if y.isdigit()]) or 0), reverse=True)
     if videourl:
         vp.play_from_direct_link(videourl)
+    else:
+        vp.progress.close()
 
 
 @site.register()
 def Categories(url):
+    epsort = _get_sort()
+    eplength = _get_length()
+    cathtml = ''
     try:
-        cathtml = utils.getHtml(url, '')
-    except:
-        return None
+        cathtml = utils.getHtml(url, site.url)
+    except Exception:
+        cathtml = ''
+    if not cathtml or 'ctbinner' not in cathtml:
+        try:
+            fresh = utils._getHtml(url, site.url)
+            if fresh:
+                cathtml = fresh
+        except Exception:
+            pass
+    if not cathtml:
+        utils.eod()
+        return
     match = re.compile('class="ctbinner"[^=]+href="([^"]+)" title="([^"]+)"[^:]+img src="([^"]+)"', re.DOTALL | re.IGNORECASE).findall(cathtml)
     for catpage, name, img in sorted(match, key=lambda x: x[1]):
-        catpage = site.url[:-1] + catpage
+        catpage = _fix_ep_url(catpage)
         if sortChoices[epsort]:
             catpage = catpage.rstrip('/') + '/' + sortChoices[epsort]
         if lengthChoices[eplength]:
@@ -135,26 +205,39 @@ def Categories(url):
 
 @site.register()
 def Pornstars(url):
+    eplength = _get_length()
+    cathtml = ''
     try:
-        cathtml = utils.getHtml(url, '')
-    except:
-        return None
+        cathtml = utils.getHtml(url, site.url)
+    except Exception:
+        cathtml = ''
+    if not cathtml or 'mbprofile' not in cathtml:
+        try:
+            fresh = utils._getHtml(url, site.url)
+            if fresh:
+                cathtml = fresh
+        except Exception:
+            pass
+    if not cathtml:
+        utils.eod()
+        return
     match = re.compile(r'class="mbprofile"[^=]+href="([^"]+)" title="([^"]+)".+?img src="([^"]+)".+?Videos:[^>]+>(\d+)<', re.DOTALL | re.IGNORECASE).findall(cathtml)
     for catpage, name, img, count in match:
         name = utils.cleantext(name) + "[COLOR deeppink] " + count + "[/COLOR]"
-        catpage = site.url[:-1] + catpage
+        catpage = _fix_ep_url(catpage)
         if lengthChoices[eplength]:
             catpage = catpage + '?' + lengthChoices[eplength]
         site.add_dir(name, catpage, 'List', '')
-    nextp = re.compile(r"href='([^']+)' class='nmnext' title='Next page'", re.DOTALL | re.IGNORECASE).findall(cathtml)
-    if nextp:
-        page = re.findall(r'\d+', nextp[0])[-1]
-        site.add_dir('Next Page ({})'.format(page), site.url[:-1] + nextp[0], 'Pornstars', site.img_next)
+    next_url, page = _extract_next_page(cathtml)
+    if next_url:
+        label = 'Next Page ({})'.format(page) if page else 'Next Page'
+        site.add_dir(label, next_url, 'Pornstars', site.img_next)
     utils.eod()
 
 
 @site.register()
 def Lists(url):
+    eplength = _get_length()
     lists = {}
     lists['HD Porn 1080p Videos - Recent'] = site.url + 'cat/hd-1080p/'
     lists['HD Porn 1080p Videos - Top Rated'] = site.url + 'cat/hd-1080p/SORT-top-rated/'
@@ -182,6 +265,7 @@ def Lists(url):
     lists['VR Porn Videos - Longest'] = site.url + 'cat/vr-porn/SORT-longest/'
     url = utils.selector('Select', lists)
     if not url:
+        utils.eod()
         return
     if lengthChoices[eplength]:
         url = url + '?' + lengthChoices[eplength]

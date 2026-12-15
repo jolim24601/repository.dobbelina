@@ -1,3 +1,6 @@
+[B]Version 1.1.237[/B]
+- Eporner: Fixed site-menu stalling and missing pagination (removed duplicate endOfDirectory call in Main, ensured eod() is always called on fetch errors, added uncached _getHtml fallback when StorageServer returns stale/empty pages, unescaped &amp; in Next Page URLs when a Length filter is active, and switched Playvid + /xhr/video/ fetches to uncached requests with guaranteed progress dialog cleanup)
+
 [B]Version 1.1.236[/B]
 - Multi-Site Search: Added automatic Next Page pagination (Page 2, Page 3, ...) across all selected sites by capturing each site's native Next Page link in parallel
 
