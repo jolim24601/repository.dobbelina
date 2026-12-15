@@ -185,12 +185,9 @@ ELSE mode END domain FROM favorites ORDER BY rowid;"""
                 duration = '' if duration is None else duration
                 quality = '' if quality is None else quality
                 site = mode.split('.')[0]
+                display_name = _format_favorite_title(name, site, domain, adultsites)
 
-                if 'site' in favorder:
-                    sitename = get_site_name(site, domain, adultsites)
-                    name = '[COLOR hotpink][{}][/COLOR] {}'.format(sitename, name)
-
-                basics.addDownLink(name, url, mode, img, desc='', stream='', fav='del', duration=duration, quality=quality)
+                basics.addDownLink(display_name, url, mode, img, desc=display_name, stream='', fav='del', duration=duration, quality=quality)
 
             c.execute(count_sql)
             total_items = c.fetchone()[0]
@@ -325,15 +322,14 @@ def ListRecent(url=1):
             if vid_url.lower().startswith('http'):
                 parts = vid_url.split('//', 1)[-1].split('/', 1)
                 domain = parts[0] if parts else ''
-            sitename = get_site_name(site_name, domain, adultsites)
-            display_name = '[COLOR hotpink][{}][/COLOR] {}'.format(sitename, name)
+            display_name = _format_favorite_title(name, site_name, domain, adultsites)
             rm_url = (
                 basics.addon_sys
                 + "?mode=favorites.remove_recent&url="
                 + six.moves.urllib_parse.quote_plus(vid_url)
             )
             cm = [('[COLOR red]Remove from recently played[/COLOR]', 'RunPlugin(' + rm_url + ')')]
-            basics.addDownLink(display_name, vid_url, mode, img or '', desc='', stream='', fav='add', contextm=cm)
+            basics.addDownLink(display_name, vid_url, mode, img or '', desc=display_name, stream='', fav='add', contextm=cm)
 
         if total_items == 0:
             utils.notify('Recently Played', 'No recently played videos yet')
@@ -454,9 +450,8 @@ ELSE mode END domain FROM favorites ORDER BY rowid;"""
             duration = '' if duration is None else duration
             quality = '' if quality is None else quality
             site = mode.split('.')[0]
-            sitename = get_site_name(site, domain, adultsites)
-            display_name = '[COLOR hotpink][{}][/COLOR] {}'.format(sitename, name)
-            basics.addDownLink(display_name, vid_url, mode, img, desc='', stream='', fav='del', duration=duration, quality=quality)
+            display_name = _format_favorite_title(name, site, domain, adultsites)
+            basics.addDownLink(display_name, vid_url, mode, img, desc=display_name, stream='', fav='del', duration=duration, quality=quality)
 
         pages = (total_items - 1) // items_per_page + 1 if total_items else 1
         if total_items > offset + items_per_page:
@@ -561,6 +556,23 @@ def edit_fav_categories(url):
     xbmc.executebuiltin('Container.Refresh')
 
 
+_COLOR_TAG_RE = re.compile(r'\[/?COLOR[^\]]*\]', re.IGNORECASE)
+_SITE_PREFIX_RE = re.compile(
+    r'^(?:\[COLOR\s+[^\]]+\]\s*\[(?:(?:\[/?COLOR[^\]]*\])|[^\]])+\]\s*\[/COLOR\]\s*)+',
+    re.IGNORECASE,
+)
+
+
+def _strip_site_prefix(name):
+    return _SITE_PREFIX_RE.sub('', name or '').strip()
+
+
+def _format_favorite_title(name, site, domain, adultsites):
+    clean_name = _strip_site_prefix(name) or (name or '')
+    sitename = _COLOR_TAG_RE.sub('', get_site_name(site, domain, adultsites)).strip()
+    return '[COLOR hotpink][{}][/COLOR] {}'.format(sitename, clean_name)
+
+
 def get_site_name(site, domain, adultsites):
     """Helper function to get site name"""
     for s in adultsites:
@@ -580,6 +592,7 @@ def FavListSite(url, page=1):
     offset = (page - 1) * items_per_page
 
     favorder = basics.get_setting("favorder") or 'date added'
+    adultsites = site_loader.get_all_site_infos()
     if basics.get_setting("chaturbate") == "true":
         site_loader.load_clean_sites()
         for f in AdultSite.clean_functions:
@@ -599,7 +612,9 @@ def FavListSite(url, page=1):
         for (name, url, mode, img, duration, quality) in c.fetchall():
             duration = '' if duration is None else duration
             quality = '' if quality is None else quality
-            basics.addDownLink(name, url, mode, img, desc='', stream='', fav='del', duration=duration, quality=quality)
+            site = mode.split('.')[0]
+            display_name = _format_favorite_title(name, site, domain, adultsites)
+            basics.addDownLink(display_name, url, mode, img, desc=display_name, stream='', fav='del', duration=duration, quality=quality)
 
         if total_items > offset + items_per_page:
             basics.addDir('[COLOR orange]Next Page ({}/{})[/COLOR]'.format(page + 1, pages), '{}@{}'.format(mode, domain), 'favorites.FavListSite', '', page=page + 1)
@@ -625,6 +640,7 @@ def Favorder():
 @url_dispatcher.register()
 def Favorites(fav, favmode, name, url, img, duration='', quality=''):
     if fav == "add":
+        name = _strip_site_prefix(name) or name
         existing_favorite = select_favorite(url)
         if existing_favorite:
             if existing_favorite[0] == name and existing_favorite[3] == img and existing_favorite[2] == favmode and existing_favorite[4] == duration and existing_favorite[5] == quality:

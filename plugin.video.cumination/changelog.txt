@@ -1,3 +1,6 @@
+[B]Version 1.1.241[/B]
+- Favorites & UI: Always show clean [SiteName] prefix in Favorites across all sort orders (without duplicate/nested color tags), and always populate both Kodi's left-hand panel plot (title + duration + quality) and native VideoInfoTag duration metadata across Favorites, Recently Played, Multi-Site Search, and site listings
+
 [B]Version 1.1.240[/B]
 - Filters: Added universal Min video quality filter (Off, 720p+ HD, 1080p+ FHD, 1440p+ 2K, 2160p 4K) across all sites and Multi-Site Search (accessible from the main menu, Multi-Site Search menu, context menu, and Addon Settings)
 - Eporner: Added native Quality selector (All, 720p+, 1080p+, 4K via Eporner's native ?quality= parameter) across Main, top categories, Categories, Pornstars, Lists, and Search (and automatically passes global Min video quality server-side in Multi-Site Search)

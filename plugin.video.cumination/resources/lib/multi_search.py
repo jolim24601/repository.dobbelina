@@ -638,12 +638,15 @@ def _render_search_results(merged, keyword, token, page_num, next_targets):
 
     for site_title, item in merged:
         display_name = "[COLOR hotpink][{}][/COLOR] {}".format(site_title, item["name"])
+        item_desc = item["desc"]
+        if not item_desc or item_desc == item["name"]:
+            item_desc = display_name
         basics.addDownLink(
             display_name,
             item["url"],
             item["mode"],
             item["iconimage"],
-            desc=item["desc"],
+            desc=item_desc,
             stream=item["stream"],
             fav="add",
             noDownload=item["noDownload"],

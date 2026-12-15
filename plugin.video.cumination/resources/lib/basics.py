@@ -317,27 +317,13 @@ def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noD
     ok = True
     if not iconimage:
         iconimage = cuminationicon
+    raw_duration = duration or ''
+    secs = parse_duration_seconds(raw_duration) if raw_duration else None
     duration_in_name = get_setting('duration_in_name') == 'true'
-    if duration:
+    if raw_duration:
         if duration_in_name:
-            duration = " [COLOR deeppink]" + duration + "[/COLOR]"
-            name = name + duration if six.PY3 else (name.decode('utf-8') + duration).encode('utf-8')
-        else:
-            secs = 0
-            try:
-                duration = duration.upper().replace('H', ':').replace('M', ':').replace('S', '').replace('EC', '').replace(' ', '').replace('IN', '0').replace('::', ':').strip()
-                if ':' in duration:
-                    if duration.endswith(':'):
-                        duration += '0'
-                    if duration.startswith(':'):
-                        duration = '0' + duration
-                    secs = sum(int(x) * 60 ** i for i, x in enumerate(reversed(duration.split(':'))))
-                elif duration.isdigit():
-                    secs = int(duration)
-                if secs is None and len(duration) > 0:
-                    xbmc.log("@@@@Cumination: Duration format error: " + str(duration), xbmc.LOGERROR)
-            except:
-                xbmc.log("@@@@Cumination: Duration format error: " + str(duration), xbmc.LOGERROR)
+            dur_tag = " [COLOR deeppink]" + raw_duration + "[/COLOR]"
+            name = name + dur_tag if six.PY3 else (name.decode('utf-8') + dur_tag).encode('utf-8')
     width = None
     if quality:
         if get_setting('quality_in_name') == 'true':
@@ -345,15 +331,18 @@ def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noD
             name = name + quality if six.PY3 else (name.decode('utf-8') + quality).encode('utf-8')
         else:
             width, height = get_resolution(quality)
-    if dname:
+    if dname or not desc:
         desc = name
+        if raw_duration and not duration_in_name:
+            dur_tag = " [COLOR deeppink]" + raw_duration + "[/COLOR]"
+            desc = desc + dur_tag if six.PY3 else (desc.decode('utf-8') + dur_tag).encode('utf-8')
     liz = xbmcgui.ListItem(name)
     if KODIVER > 19.8:
         vtag = liz.getVideoInfoTag()
         vtag.setMediaType('movie')
         vtag.setTitle(name)
         vtag.setGenres(['Porn'])
-        if duration and not duration_in_name:
+        if secs is not None and secs > 0:
             vtag.setDuration(secs)
         if desc:
             vtag.setPlot(desc)
@@ -363,7 +352,7 @@ def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noD
         else:
             vtag.addVideoStream(xbmc.VideoStreamDetail(codec='h264'))
     else:
-        if duration and not duration_in_name:
+        if secs is not None and secs > 0:
             liz.setInfo(type="Video", infoLabels={"Duration": secs})
         if desc:
             liz.setInfo(type="Video", infoLabels={"Title": name, "plot": desc, "plotoutline": desc})
