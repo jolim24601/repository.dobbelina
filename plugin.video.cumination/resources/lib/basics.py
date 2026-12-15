@@ -13,8 +13,8 @@ __scriptname__ = "Cumination"
 __author__ = "Cumination"
 __scriptid__ = "plugin.video.cumination"
 
-addon_handle = int(sys.argv[1])
-addon_sys = sys.argv[0]
+addon_handle = int(sys.argv[1]) if len(sys.argv) > 1 and str(sys.argv[1]).lstrip('-').isdigit() else -1
+addon_sys = sys.argv[0] if len(sys.argv) > 0 and str(sys.argv[0]).startswith('plugin://') else 'plugin://plugin.video.cumination/'
 addon = xbmcaddon.Addon()
 TRANSLATEPATH = xbmcvfs.translatePath if six.PY3 else xbmc.translatePath
 
@@ -57,10 +57,43 @@ KODIVER = float(xbmcaddon.Addon('xbmc.addon').getAddonInfo('version')[:4])
 _settings_cache = {}
 _directory_items = []
 _queue_items = []
+_pending_prefetch = None
 current_play_context = {}
 silent_skip = False
 skip_played = False
 _capture_tls = threading.local()
+
+_NEXT_PAGE_LABEL_RE = re.compile(r'\bnext(?:\s+page)?\b', re.IGNORECASE)
+_KODI_FMT_RE = re.compile(r'\[/?[^\]]+\]')
+
+
+def set_pending_prefetch(req):
+    global _pending_prefetch
+    _pending_prefetch = req
+
+
+def _maybe_record_next_prefetch(name, url, mode, is_folder):
+    global _pending_prefetch
+    if not is_folder or not url or not mode:
+        return
+    url_str = str(url).strip()
+    if not url_str.lower().startswith(('http://', 'https://')):
+        return
+    mode_str = str(mode)
+    if mode_str.startswith(('favorites.', 'multisearch.', 'utils.')):
+        return
+    clean_label = _KODI_FMT_RE.sub('', str(name or '')).strip()
+    if not clean_label or 'next video' in clean_label.lower():
+        return
+    if _NEXT_PAGE_LABEL_RE.search(clean_label):
+        parsed = urllib_parse.urlsplit(url_str)
+        referer = '{}://{}/'.format(parsed.scheme, parsed.netloc) if parsed.scheme and parsed.netloc else ''
+        _pending_prefetch = {
+            'kind': 'url',
+            'url': url_str,
+            'referer': referer,
+            'mode': mode_str,
+        }
 
 
 def start_capture():
@@ -257,6 +290,16 @@ def eod(handle=addon_handle, cache=True):
             if currentskin == skin:
                 viewtype = viewno
     xbmcplugin.endOfDirectory(handle, cacheToDisc=cache)
+    global _pending_prefetch
+    req = _pending_prefetch
+    _pending_prefetch = None
+    if req:
+        try:
+            from resources.lib import prefetch
+            prefetch.write_prefetch_request(prefetch.default_cache_dir(profileDir), req)
+            xbmc.executebuiltin('NotifyAll(plugin.video.cumination, prefetch_next)')
+        except Exception:
+            pass
     if viewtype is not None:
         xbmc.sleep(100)
         xbmc.executebuiltin("Container.SetViewMode(%s)" % str(viewtype))
@@ -631,6 +674,7 @@ def addDir(name, url, mode, iconimage=None, page=None, channel=None, section=Non
         ('[COLOR hotpink]Set this view as default[/COLOR]', 'RunPlugin(' + setview + ')'))
     liz.addContextMenuItems(contextMenuItems, replaceItems=False)
     _directory_items.append((u, liz, Folder))
+    _maybe_record_next_prefetch(name, url, mode, Folder)
     return True
 
 

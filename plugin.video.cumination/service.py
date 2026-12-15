@@ -9,8 +9,14 @@ playing in fullscreen:
   - Non-Cumination video            -> Standard Kodi BigStepForward / BigStepBack immediately
 """
 
+import os
 import threading
 import time
+
+try:
+    from http.cookiejar import LWPCookieJar
+except ImportError:
+    LWPCookieJar = None
 
 try:
     from kodi_six import xbmc, xbmcaddon, xbmcgui, xbmcvfs
@@ -124,6 +130,41 @@ class CuminationMonitor(xbmc.Monitor):
             on_single=self._handle_single,
             on_double=self._handle_double,
         )
+        self._prefetch = self._init_prefetch_worker()
+
+    def _init_prefetch_worker(self):
+        try:
+            from resources.lib import prefetch
+            addon = xbmcaddon.Addon(ADDON_ID)
+            profile_dir = _translate_path(addon.getAddonInfo("profile"))
+            cache_dir = prefetch.default_cache_dir(profile_dir)
+            cookie_path = os.path.join(profile_dir, "cookies.lwp")
+            ua = (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/126.0.0.0 Safari/537.36"
+            )
+
+            def _load_cookies():
+                if LWPCookieJar is None or not os.path.isfile(cookie_path):
+                    return None
+                try:
+                    jar = LWPCookieJar(cookie_path)
+                    jar.load(ignore_discard=True)
+                    return jar
+                except Exception:
+                    return None
+
+            return prefetch.PrefetchWorker(
+                cache_dir=cache_dir,
+                user_agent=ua,
+                is_playing_cb=self._player.isPlayingVideo,
+                abort_cb=self.abortRequested,
+                cookie_loader=_load_cookies,
+            )
+        except Exception as e:
+            xbmc.log("@@@@Cumination service prefetch init error: {}".format(e), xbmc.LOGWARNING)
+            return None
 
     def _is_cumination_playing(self):
         win = xbmcgui.Window(10000)
@@ -157,6 +198,10 @@ class CuminationMonitor(xbmc.Monitor):
     def onNotification(self, sender, method, data):
         if sender != ADDON_ID:
             return
+        if method == "Other.prefetch_next":
+            if self._prefetch is not None:
+                self._prefetch.trigger_from_disk()
+            return
         if method == "Other.dpad_up":
             direction = "up"
         elif method == "Other.dpad_down":
@@ -173,6 +218,8 @@ class CuminationMonitor(xbmc.Monitor):
 
     def shutdown(self):
         self._detector.cancel()
+        if self._prefetch is not None:
+            self._prefetch.stop()
 
 
 def run():

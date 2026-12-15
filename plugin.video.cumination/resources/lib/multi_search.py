@@ -658,6 +658,12 @@ def _render_search_results(merged, keyword, token, page_num, next_targets):
     if next_targets:
         next_page_num = int(page_num) + 1
         _save_next_page_state(token, next_page_num, keyword, next_targets)
+        basics.set_pending_prefetch({
+            "kind": "multisearch",
+            "token": token,
+            "page": next_page_num,
+            "keyword": keyword,
+        })
         basics.addDir(
             "[COLOR hotpink]Next Page...[/COLOR] (Page {0} · {1} sites)".format(
                 next_page_num, len(next_targets)
@@ -720,6 +726,21 @@ def NextPage(url="", page=2, keyword=""):
 
     kw = keyword or state.get("keyword") or ""
     targets = state["targets"]
+
+    try:
+        from resources.lib import prefetch
+        cached = prefetch.get_multisearch_page(prefetch.default_cache_dir(), url, page_num)
+        if cached and cached.get("merged"):
+            _render_search_results(
+                cached["merged"],
+                kw or cached.get("keyword") or "",
+                url,
+                page_num,
+                cached.get("next_targets") or [],
+            )
+            return
+    except Exception:
+        pass
 
     progress = utils.progress
     progress.create("Multi-Site Search", 'Loading page {0} for "{1}"...'.format(page_num, kw))

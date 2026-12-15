@@ -1,3 +1,7 @@
+[B]Version 1.1.242[/B]
+- Performance: Added background Next-Page prefetching via service.py for both single-site listings and Multi-Site Search (caches Page N+1 while browsing Page N, supersedes stale requests on fast navigation, pauses during active video playback, and clears with Clear Cache)
+- Performance: Added pooled HTTP keep-alive connection reuse (requests.Session with HTTPAdapter) for ordinary GET requests in utils._getHtml and background prefetches, falling back cleanly to urllib on non-200/Cloudflare responses
+
 [B]Version 1.1.241[/B]
 - Favorites & UI: Always show clean [SiteName] prefix in Favorites across all sort orders (without duplicate/nested color tags), and always populate both Kodi's left-hand panel plot (title + duration + quality) and native VideoInfoTag duration metadata across Favorites, Recently Played, Multi-Site Search, and site listings
 

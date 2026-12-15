@@ -91,6 +91,11 @@ def clear_cache():
     msg = i18n('cache_cleared')
     cache.table_name = 'cumination'
     cache.cacheDelete('%get%')
+    try:
+        from resources.lib import prefetch
+        prefetch.clear_cache(prefetch.default_cache_dir())
+    except Exception:
+        pass
     xbmcgui.Dialog().notification('Cumination', msg, cuminationicon, 3000, False)
 
 
@@ -924,6 +929,14 @@ def getHtml(url, referer='', headers=None, NoCookie=None, data=None, error='retu
     from resources.lib import basics as _basics
     if _basics.is_capturing():
         return _getHtml(url, referer, headers, NoCookie, data, error, ignoreCertificateErrors)
+    if not data and not NoCookie and error == 'return' and not _cf_caller_has_custom_ua(headers):
+        try:
+            from resources.lib import prefetch
+            prefetched = prefetch.get_html(prefetch.default_cache_dir(), url)
+            if prefetched:
+                return prefetched
+        except Exception:
+            pass
     return cache.cacheFunction(_getHtml, url, referer, headers, NoCookie, data, error, ignoreCertificateErrors)
 
 
@@ -931,6 +944,14 @@ def _getHtml(url, referer='', headers=None, NoCookie=None, data=None, error='ret
     from resources.lib import basics as _basics
     capturing = _basics.is_capturing()
     req_timeout = 6 if capturing else 30
+    if not capturing and not data and not NoCookie and error == 'return' and not _cf_caller_has_custom_ua(headers):
+        try:
+            from resources.lib import prefetch
+            prefetched = prefetch.get_html(prefetch.default_cache_dir(), url)
+            if prefetched:
+                return prefetched
+        except Exception:
+            pass
     # Reuse a valid FlareSolverr browser identity before entering the stock
     # request/fallback path.  This is deliberately limited to ordinary GETs.
     cf_request_url = url
@@ -977,6 +998,31 @@ def _getHtml(url, referer='', headers=None, NoCookie=None, data=None, error='ret
         headers = dict(headers)
     if 'User-Agent' not in headers.keys():
         headers.update({'User-Agent': USER_AGENT})
+
+    # Pooled HTTP keep-alive fast path for ordinary GETs (falls back to urllib on non-200 or errors)
+    if not data and error == 'return' and str(url).lower().startswith(('http://', 'https://')):
+        try:
+            from resources.lib import prefetch
+            pooled_cj = None if (NoCookie or capturing) else cj
+            p_status, p_html, p_cookies_updated = prefetch.fetch_url_pooled(
+                url,
+                referer=referer,
+                headers=headers,
+                timeout=req_timeout,
+                cookiejar=pooled_cj,
+                verify=(not ignoreCertificateErrors),
+            )
+            if p_status == 200 and p_html is not None:
+                if p_cookies_updated and pooled_cj is not None:
+                    try:
+                        cj.save(cookiePath, ignore_discard=True)
+                    except Exception:
+                        pass
+                return p_html
+            if capturing and p_status is not None and p_status >= 400:
+                return ''
+        except Exception:
+            pass
 
     req = Request(url, data, headers)
     if len(referer) > 1:
