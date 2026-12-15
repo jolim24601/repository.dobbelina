@@ -1,3 +1,6 @@
+[B]Version 1.1.243[/B]
+- Video Loading Speed: Made VideoPlayer.resolveurl (and resolveurl.xxx plugin loading) lazy so direct-link sites skip loading ~150 resolver plugins on every click; fast-pathed inputstream.adaptive detection via System.HasAddon; lazy-loaded favorites/multi_search/pin/brotlidecpy; deferred history/queue disk writes until after setResolvedUrl(); and checked direct_regex before sub-URL scraping in play_from_html()
+
 [B]Version 1.1.242[/B]
 - Performance: Added background Next-Page prefetching via service.py for both single-site listings and Multi-Site Search (caches Page N+1 while browsing Page N, supersedes stale requests on fast navigation, pauses during active video playback, and clears with Clear Cache)
 - Performance: Added pooled HTTP keep-alive connection reuse (requests.Session with HTTPAdapter) for ordinary GET requests in utils._getHtml and background prefetches, falling back cleanly to urllib on non-200/Cloudflare responses

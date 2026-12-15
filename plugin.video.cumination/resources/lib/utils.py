@@ -40,10 +40,16 @@ from resources.lib.basics import (
     cookiePath, cum_image, cuminationicon, eod,
     favoritesdb, keys, searchDir, profileDir
 )
-from resources.lib.brotlidecpy import decompress
 from resources.lib.url_dispatcher import URL_Dispatcher
 from resources.lib.jsonrpc import toggle_debug
 from six.moves import (html_parser, http_cookiejar, urllib_error, urllib_parse, urllib_request)
+
+_resolveurl_mod = None
+
+
+def _brotli_decompress(data):
+    from resources.lib.brotlidecpy import decompress
+    return decompress(data)
 
 cache = StorageServer.StorageServer("cumination", int(addon.getSetting('cache_time')))
 url_dispatcher = URL_Dispatcher('utils')
@@ -434,7 +440,7 @@ def _cf_decode_response(response):
             pass
     elif cencoding == 'br':
         try:
-            raw = decompress(raw)
+            raw = _brotli_decompress(raw)
         except Exception:
             pass
 
@@ -793,23 +799,7 @@ def playvid(videourl, name, download=None, subtitle=None, IA_check='check'):
         iconimage = xbmc.getInfoImage("ListItem.Thumb")
         subject = xbmc.getInfoLabel("ListItem.Plot")
         try:
-            from resources.lib import basics as _basics
-            from resources.lib import favorites as _favorites
-            from resources.lib import play_queue as _play_queue
             xbmcgui.Window(10000).setProperty('cumination.playing', 'true')
-            ctx = _basics.current_play_context
-            if ctx.get('url') and ctx.get('mode'):
-                _favorites.record_recently_played(
-                    ctx['url'],
-                    ctx['mode'],
-                    ctx.get('name') or name,
-                    iconimage,
-                )
-                _play_queue.mark_current_playing(
-                    _basics.queuePath,
-                    ctx['url'],
-                    ctx['mode'],
-                )
         except Exception:
             pass
         listitem = xbmcgui.ListItem(name)
@@ -845,6 +835,21 @@ def playvid(videourl, name, download=None, subtitle=None, IA_check='check'):
         try:
             from resources.lib import basics as _basics
             _basics.skip_played = True
+            ctx = _basics.current_play_context
+            if ctx.get('url') and ctx.get('mode'):
+                from resources.lib import favorites as _favorites
+                from resources.lib import play_queue as _play_queue
+                _favorites.record_recently_played(
+                    ctx['url'],
+                    ctx['mode'],
+                    ctx.get('name') or name,
+                    iconimage,
+                )
+                _play_queue.mark_current_playing(
+                    _basics.queuePath,
+                    ctx['url'],
+                    ctx['mode'],
+                )
         except Exception:
             pass
 
@@ -885,10 +890,11 @@ def inputstream_check(url, listitem, IA_check):
             mime_type = ending[1]
 
     if adaptive_type:
-        from inputstreamhelper import Helper
-        is_helper = Helper(adaptive_type)
-        if not is_helper.check_inputstream():
-            return url, listitem, False
+        if not xbmc.getCondVisibility('System.HasAddon(inputstream.adaptive)'):
+            from inputstreamhelper import Helper
+            is_helper = Helper(adaptive_type)
+            if not is_helper.check_inputstream():
+                return url, listitem, False
 
         IA = 'inputstream' if six.PY3 else 'inputstreamaddon'
         listitem.setProperty(IA, 'inputstream.adaptive')
@@ -1128,7 +1134,7 @@ def _getHtml(url, referer='', headers=None, NoCookie=None, data=None, error='ret
     else:
         result = response.read()
     if cencoding.lower() == 'br':
-        result = decompress(result)
+        result = _brotli_decompress(result)
 
     encoding = None
     content_type = response.headers.get('content-type', '')
@@ -1939,7 +1945,7 @@ def prefquality(video_list, sort_by=None, reverse=False):
     return vidurl
 
 
-class VideoPlayer():
+class VideoPlayer(object):
     def __init__(self, name, download=False, regex=r'''(?:src|SRC|href|HREF)=\s*["']([^'"]+)''', direct_regex="""<source.*?src=(?:"|')([^"']+)[^>]+>""", IA_check='check'):
         self.regex = regex
         self.direct_regex = direct_regex
@@ -1953,12 +1959,20 @@ class VideoPlayer():
             self.progress.create(i18n('plyng_vid'), "[CR]{0}[CR]".format(i18n('srch_vid')))
         self.bypass_string = addon.getSetting('filter_hosters') or None
         self.IA_check = IA_check
+        self._resolveurl = None
 
-        import resolveurl
-        self.resolveurl = resolveurl
-        xxx_plugins_path = 'special://home/addons/script.module.resolveurl.xxx/resources/plugins/'
-        if xbmcvfs.exists(xxx_plugins_path):
-            self.resolveurl.add_plugin_dirs(TRANSLATEPATH(xxx_plugins_path))
+    @property
+    def resolveurl(self):
+        global _resolveurl_mod
+        if self._resolveurl is None:
+            if _resolveurl_mod is None:
+                import resolveurl
+                xxx_plugins_path = 'special://home/addons/script.module.resolveurl.xxx/resources/plugins/'
+                if xbmcvfs.exists(xxx_plugins_path):
+                    resolveurl.add_plugin_dirs(TRANSLATEPATH(xxx_plugins_path))
+                _resolveurl_mod = resolveurl
+            self._resolveurl = _resolveurl_mod
+        return self._resolveurl
 
     def _cancellable(f):
         @wraps(f)
@@ -2023,8 +2037,6 @@ class VideoPlayer():
     @_cancellable
     def play_from_html(self, html, url=None):
         self.progress.update(40, "[CR]{0}[CR]".format(i18n('srch_host')))
-        solved_suburls = self._check_suburls(html, url)
-        self.progress.update(60, "[CR]{0}[CR]".format(i18n('srch_host')))
         direct_links = None
         if self.direct_regex:
             direct_links = re.compile(self.direct_regex, re.DOTALL | re.IGNORECASE).findall(html)
@@ -2032,9 +2044,13 @@ class VideoPlayer():
                 selected = urllib_parse.urljoin(url, direct_links[0]) if direct_links[0].startswith('/') else direct_links[0]
                 self.progress.update(50, "[CR]{0}[CR]".format(i18n('play_dlink')))
                 self.play_from_direct_link(selected)
+                return
             elif not self.regex:
                 notify(i18n('oh_oh'), i18n('not_found'))
+                return
         if self.regex and not direct_links:
+            solved_suburls = self._check_suburls(html, url)
+            self.progress.update(60, "[CR]{0}[CR]".format(i18n('srch_host')))
             scraped_sources = self.resolveurl.scrape_supported(html, self.regex)
             scraped_sources = scraped_sources if scraped_sources else []
             scraped_sources.extend(solved_suburls)
