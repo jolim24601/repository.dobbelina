@@ -102,6 +102,11 @@ def clear_cache():
         prefetch.clear_cache(prefetch.default_cache_dir())
     except Exception:
         pass
+    try:
+        from resources.lib import maintenance
+        maintenance.vacuum_commoncache(os.path.join(TRANSLATEPATH('special://temp'), 'commoncache.db'))
+    except Exception:
+        pass
     xbmcgui.Dialog().notification('Cumination', msg, cuminationicon, 3000, False)
 
 

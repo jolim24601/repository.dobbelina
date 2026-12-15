@@ -1,3 +1,7 @@
+[B]Version 1.1.245[/B]
+- Maintenance: Added automatic idle-delayed background maintenance in service.py (waits 2 minutes after Kodi boots and skips during playback) — automatically trims & VACUUMs commoncache.db if it exceeds 50 MB (daily check, preserves other addons' tables), and prunes remote thumbnails unused for 30+ days when Thumbnails/ exceeds 250 MB (weekly check, preserves all Favorites thumbnails and local icons)
+- Maintenance: Clear cache now also VACUUMs commoncache.db so deleted rows immediately reclaim disk space
+
 [B]Version 1.1.244[/B]
 - Performance: Enabled Kodi <reuselanguageinvoker>true</reuselanguageinvoker> in addon.xml so Python, loaded modules, and pooled HTTP keep-alive connections stay warm across clicks on Fire TV
 - Stability: Added basics.refresh_invocation() per-click state & addon_handle reset, per-invocation duplicate eod() guard, idempotent main.* route registration in url_dispatcher.py, dynamic filter_listing lookup, and dynamic SpankBang filter settings

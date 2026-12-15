@@ -222,6 +222,47 @@ class CuminationMonitor(xbmc.Monitor):
             self._prefetch.stop()
 
 
+def _start_maintenance_thread(monitor):
+    def _worker():
+        try:
+            from resources.lib import maintenance
+            # Wait 2 minutes after Kodi startup so boot/UI loading is completely unaffected
+            if monitor.waitForAbort(maintenance.STARTUP_DELAY_SEC):
+                return
+            addon = xbmcaddon.Addon(ADDON_ID)
+            profile_dir = _translate_path(addon.getAddonInfo("profile"))
+            temp_dir = _translate_path("special://temp")
+            commoncache_path = os.path.join(temp_dir, "commoncache.db")
+            db_dir = _translate_path("special://database")
+            kodiver = float(xbmcaddon.Addon("xbmc.addon").getAddonInfo("version")[:4])
+            textures_db = os.path.join(db_dir, "Textures14.db" if kodiver > 21.3 else "Textures13.db")
+            thumbnails_dir = _translate_path("special://thumbnails")
+            favorites_db = os.path.join(profile_dir, "favorites.db")
+
+            while not monitor.abortRequested():
+                if not monitor._player.isPlayingVideo():
+                    maintenance.run_if_due(
+                        profile_dir=profile_dir,
+                        commoncache_path=commoncache_path,
+                        textures_db=textures_db,
+                        thumbnails_dir=thumbnails_dir,
+                        favorites_db=favorites_db,
+                        is_playing_cb=monitor._player.isPlayingVideo,
+                        abort_cb=monitor.abortRequested,
+                        log_cb=lambda msg: xbmc.log("@@@@Cumination maintenance: {}".format(msg), xbmc.LOGINFO),
+                    )
+                # Re-check every 12 hours if Kodi stays open
+                if monitor.waitForAbort(12 * 3600):
+                    return
+        except Exception as e:
+            xbmc.log("@@@@Cumination service maintenance error: {}".format(e), xbmc.LOGWARNING)
+
+    t = threading.Thread(target=_worker, name="CuminationMaintenance")
+    t.daemon = True
+    t.start()
+    return t
+
+
 def run():
     _sync_keymap_from_settings()
     proxy = None
@@ -232,6 +273,7 @@ def run():
     except Exception as e:
         xbmc.log("@@@@Cumination service mega proxy error: {}".format(e), xbmc.LOGWARNING)
     monitor = CuminationMonitor()
+    _start_maintenance_thread(monitor)
     try:
         while not monitor.abortRequested():
             if monitor.waitForAbort(10):
