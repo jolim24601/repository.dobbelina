@@ -9,6 +9,7 @@
         <setting id="quality_in_name" label="30009" type="bool" default="true" />
         <setting id="duration_in_name" label="30010" type="bool" default="true" />
         <setting id="min_duration" type="enum" label="30033" values="Off|5+ min|10+ min|15+ min|20+ min|30+ min|45+ min|60+ min" default="0" />
+        <setting id="min_quality" type="enum" label="30036" values="Off|720p+ (HD)|1080p+ (FHD)|1440p+ (2K)|2160p (4K)" default="0" />
         <setting id="dpad_skip_enabled" label="30034" type="bool" default="true" />
         <setting id="dpad_skip_swap" enable="eq(-1,true)" label="30035" type="bool" default="false" />
         <setting id="download_path" type="folder" source="video" label="30052"  option="writeable" default=""/>

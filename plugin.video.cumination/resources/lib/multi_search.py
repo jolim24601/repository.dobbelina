@@ -607,6 +607,26 @@ def Main():
         Folder=False,
         list_avail=False,
     )
+    basics.addDir(
+        "[COLOR deepskyblue]Min video length:[/COLOR] [COLOR orange]{}[/COLOR]".format(
+            basics.get_min_duration_label()
+        ),
+        "",
+        "utils.setMinDuration",
+        basics.cum_image("cum-filters.png"),
+        Folder=False,
+        list_avail=False,
+    )
+    basics.addDir(
+        "[COLOR deepskyblue]Min video quality:[/COLOR] [COLOR orange]{}[/COLOR]".format(
+            basics.get_min_quality_label()
+        ),
+        "",
+        "utils.setMinQuality",
+        basics.cum_image("cum-filters.png"),
+        Folder=False,
+        list_avail=False,
+    )
     basics.searchDir("multi", "multisearch.Search")
 
 

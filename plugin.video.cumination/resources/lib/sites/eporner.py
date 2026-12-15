@@ -27,6 +27,8 @@ site = AdultSite('eporner', '[COLOR hotpink]Eporner[/COLOR]', 'https://www.eporn
 
 getinput = utils._get_keyboard
 lengthChoices = {'All': '', '0-15 min': 'duration_max=900', '15-30 min': 'duration_min=900&duration_max=1800', '30-60 min': 'duration_min=1800&duration_max=3600', '60+': 'duration_min=3600'}
+qualityChoices = {'All': '', '720p+': 'quality=720', '1080p+': 'quality=1080', '4K': 'quality=2160'}
+_QUALITY_HEIGHTS = {'All': 0, '720p+': 720, '1080p+': 1080, '4K': 2160}
 topCategoryChoices = (
     ('Newest videos', 'cat/all/'),
     ('Best Videos', 'best-videos/'),
@@ -58,18 +60,43 @@ def _get_length():
     return val if val in lengthChoices else 'All'
 
 
+def _get_quality():
+    val = utils.addon.getSetting("epquality") or 'All'
+    return val if val in qualityChoices else 'All'
+
+
 def _get_sort():
     val = utils.addon.getSetting("epsort") or 'Newest videos'
     val = _LEGACY_SORT_MAP.get(val, val)
     return val if val in sortChoices else 'Newest videos'
 
 
-def _with_length(url, eplength):
-    q = lengthChoices.get(eplength, '')
-    if not q:
+def _quality_param_for_height(min_height):
+    if min_height >= 2160:
+        return 'quality=2160'
+    if min_height >= 1080:
+        return 'quality=1080'
+    if min_height >= 720:
+        return 'quality=720'
+    return ''
+
+
+def _with_filters(url, eplength='All', epquality='All', include_global_quality=True):
+    params = []
+    q_height = _QUALITY_HEIGHTS.get(epquality, 0)
+    if include_global_quality:
+        from resources.lib import basics
+        q_height = max(q_height, basics.get_min_quality_height())
+    q_param = _quality_param_for_height(q_height)
+    if q_param:
+        params.append(q_param)
+    l_param = lengthChoices.get(eplength, '')
+    if l_param:
+        params.append(l_param)
+    if not params:
         return url
     sep = '&' if '?' in url else '?'
-    return url + sep + q
+    return url + sep + '&'.join(params)
 
 
 def _fix_ep_url(raw_url):
@@ -97,15 +124,17 @@ def _extract_next_page(html):
 def Main():
     epsort = _get_sort()
     eplength = _get_length()
+    epquality = _get_quality()
     site.add_dir('[COLOR violet]Sort: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(epsort), '', 'EPSort', '', Folder=False)
+    site.add_dir('[COLOR hotpink]Quality: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(epquality), '', 'EPQuality', '', Folder=False)
     site.add_dir('[COLOR hotpink]Length: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(eplength), '', 'EPLength', '', Folder=False)
     for label, rel_path in topCategoryChoices:
-        site.add_dir('[COLOR hotpink]{0}[/COLOR]'.format(label), _with_length(site.url + rel_path, eplength), 'List', site.img_cat)
+        site.add_dir('[COLOR hotpink]{0}[/COLOR]'.format(label), _with_filters(site.url + rel_path, eplength, epquality), 'List', site.img_cat)
     site.add_dir('[COLOR hotpink]Categories[/COLOR]', site.url + 'cats/', 'Categories', site.img_cat)
     site.add_dir('[COLOR hotpink]Pornstars[/COLOR]', site.url + 'pornstar-list/', 'Pornstars', site.img_star)
     site.add_dir('[COLOR hotpink]Lists[/COLOR]', site.url, 'Lists', site.img_cat)
     site.add_dir('[COLOR hotpink]Search[/COLOR]', site.url + 'search/', 'Search', site.img_search)
-    url = _with_length(site.url + topCategoryPaths[epsort], eplength)
+    url = _with_filters(site.url + topCategoryPaths[epsort], eplength, epquality)
 
     List(url)
 
@@ -167,6 +196,15 @@ def EPLength():
 
 
 @site.register()
+def EPQuality():
+    order = {'All': 1, '720p+': 2, '1080p+': 3, '4K': 4}
+    choice = utils.selector('Select Quality', order.keys(), sort_by=lambda x: order[x])
+    if choice:
+        utils.addon.setSetting('epquality', choice)
+        xbmc.executebuiltin('Container.Refresh')
+
+
+@site.register()
 def Playvid(url, name, download=None):
     vp = utils.VideoPlayer(name, download)
     vp.progress.update(25, "[CR]Loading video page[CR]")
@@ -208,6 +246,7 @@ def Playvid(url, name, download=None):
 def Categories(url):
     epsort = _get_sort()
     eplength = _get_length()
+    epquality = _get_quality()
     cathtml = ''
     try:
         cathtml = utils.getHtml(url, site.url)
@@ -228,8 +267,7 @@ def Categories(url):
         catpage = _fix_ep_url(catpage)
         if sortChoices[epsort]:
             catpage = catpage.rstrip('/') + '/' + sortChoices[epsort]
-        if lengthChoices[eplength]:
-            catpage = catpage + '?' + lengthChoices[eplength]
+        catpage = _with_filters(catpage, eplength, epquality)
 
         site.add_dir(name, catpage, 'List', '')
     utils.eod()
@@ -238,6 +276,7 @@ def Categories(url):
 @site.register()
 def Pornstars(url):
     eplength = _get_length()
+    epquality = _get_quality()
     cathtml = ''
     try:
         cathtml = utils.getHtml(url, site.url)
@@ -257,8 +296,7 @@ def Pornstars(url):
     for catpage, name, img, count in match:
         name = utils.cleantext(name) + "[COLOR deeppink] " + count + "[/COLOR]"
         catpage = _fix_ep_url(catpage)
-        if lengthChoices[eplength]:
-            catpage = catpage + '?' + lengthChoices[eplength]
+        catpage = _with_filters(catpage, eplength, epquality)
         site.add_dir(name, catpage, 'List', '')
     next_url, page = _extract_next_page(cathtml)
     if next_url:
@@ -270,6 +308,7 @@ def Pornstars(url):
 @site.register()
 def Lists(url):
     eplength = _get_length()
+    epquality = _get_quality()
     lists = {}
     lists['HD Porn 1080p Videos - Recent'] = site.url + 'cat/hd-1080p/'
     lists['HD Porn 1080p Videos - Top Rated'] = site.url + 'cat/hd-1080p/SORT-top-rated/'
@@ -299,8 +338,7 @@ def Lists(url):
     if not url:
         utils.eod()
         return
-    if lengthChoices[eplength]:
-        url = url + '?' + lengthChoices[eplength]
+    url = _with_filters(url, eplength, epquality)
     List(url)
 
 
@@ -317,8 +355,10 @@ def Search(url, keyword=None):
         if sort_suffix:
             searchUrl = searchUrl + sort_suffix
         from resources.lib import basics
-        if not basics.is_capturing():
-            searchUrl = _with_length(searchUrl, _get_length())
+        if basics.is_capturing():
+            searchUrl = _with_filters(searchUrl, eplength='All', epquality='All', include_global_quality=True)
+        else:
+            searchUrl = _with_filters(searchUrl, _get_length(), _get_quality(), include_global_quality=True)
         List(searchUrl)
 
 

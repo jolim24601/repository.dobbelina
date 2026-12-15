@@ -140,6 +140,10 @@ msgctxt "#30035"
 msgid "Swap Up/Down skip direction (Down = Next, Up = Previous)"
 msgstr ""
 
+msgctxt "#30036"
+msgid "Minimum video quality filter (all sites)"
+msgstr ""
+
 msgctxt "#30051"
 msgid "General"
 msgstr ""

@@ -98,6 +98,11 @@ class URL_Dispatcher(object):
             secs = basics.parse_duration_seconds(duration)
             if secs is not None and secs < min_mins * 60:
                 return
+        min_height = basics.get_min_quality_height()
+        if min_height > 0 and quality:
+            height = basics.parse_quality_height(quality)
+            if height is not None and height < min_height:
+                return
         addDownLink(name, url, mode, iconimage, desc, stream, fav, noDownload, contextm, fanart, duration, quality)
 
     def add_img_link(self, name, url, mode):

@@ -1,3 +1,7 @@
+[B]Version 1.1.240[/B]
+- Filters: Added universal Min video quality filter (Off, 720p+ HD, 1080p+ FHD, 1440p+ 2K, 2160p 4K) across all sites and Multi-Site Search (accessible from the main menu, Multi-Site Search menu, context menu, and Addon Settings)
+- Eporner: Added native Quality selector (All, 720p+, 1080p+, 4K via Eporner's native ?quality= parameter) across Main, top categories, Categories, Pornstars, Lists, and Search (and automatically passes global Min video quality server-side in Multi-Site Search)
+
 [B]Version 1.1.239[/B]
 - Eporner: Added Eporner's four top categories (Newest videos, Best Videos, Top rated, Most viewed) directly in the main menu and in Sort selector, applying them consistently across Main, Categories, and Search (with Length filter support)
 

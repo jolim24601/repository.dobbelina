@@ -90,6 +90,8 @@ def is_capturing():
 
 MIN_DURATION_MINUTES = (0, 5, 10, 15, 20, 30, 45, 60)
 MIN_DURATION_LABELS = ('Off', '5+ min', '10+ min', '15+ min', '20+ min', '30+ min', '45+ min', '60+ min')
+MIN_QUALITY_HEIGHTS = (0, 720, 1080, 1440, 2160)
+MIN_QUALITY_LABELS = ('Off', '720p+ (HD)', '1080p+ (FHD)', '1440p+ (2K)', '2160p (4K)')
 
 
 def get_setting(key):
@@ -120,6 +122,65 @@ def get_min_duration_label():
         if 0 <= idx < len(MIN_DURATION_LABELS):
             return MIN_DURATION_LABELS[idx]
     return 'Off'
+
+
+def get_min_quality_height():
+    raw = (get_setting('min_quality') or '0').strip()
+    if raw.isdigit():
+        idx = int(raw)
+        if 0 <= idx < len(MIN_QUALITY_HEIGHTS):
+            return MIN_QUALITY_HEIGHTS[idx]
+    return 0
+
+
+def get_min_quality_label():
+    raw = (get_setting('min_quality') or '0').strip()
+    if raw.isdigit():
+        idx = int(raw)
+        if 0 <= idx < len(MIN_QUALITY_LABELS):
+            return MIN_QUALITY_LABELS[idx]
+    return 'Off'
+
+
+def parse_quality_height(quality):
+    """Parse common video quality badges (e.g. '720p', '1080p HD', '2K (1440p)', '4K', 'HD', 'SD') into pixel height.
+
+    Returns int height (e.g. 480, 720, 1080, 1440, 2160), or None if empty or unparseable.
+    """
+    if not quality:
+        return None
+    s = re.sub(r'\[/?[^\]]+\]', '', str(quality)).strip().upper()
+    if not s:
+        return None
+
+    # Explicit pixel height like '1080P', '2K (1440P)', '4K (2160P)', '720P HD', '360P'
+    p_matches = re.findall(r'(\d{3,4})\s*P\b', s)
+    if p_matches:
+        return max(int(x) for x in p_matches)
+
+    if s.isdigit():
+        val = int(s)
+        if 144 <= val <= 4320:
+            return val
+
+    # Named labels (order matters: check 8K/4K/UHD/2K/QHD/FULLHD/FHD before HD)
+    for token, height in (
+        ('8K', 4320),
+        ('4K', 2160),
+        ('UHD', 2160),
+        ('2K', 1440),
+        ('QHD', 1440),
+        ('FULLHD', 1080),
+        ('FULL HD', 1080),
+        ('FHD', 1080),
+        ('HD', 720),
+        ('SD', 480),
+        ('LD', 360),
+    ):
+        if re.search(r'(?<![A-Z0-9])' + re.escape(token) + r'(?![A-Z0-9])', s):
+            return height
+
+    return None
 
 
 def parse_duration_seconds(duration):
@@ -397,6 +458,9 @@ def addDownLink(name, url, mode, iconimage, desc='', stream=None, fav='add', noD
     min_len_url = sys.argv[0] + "?mode=utils.setMinDuration"
     contextMenuItems.append(
         ('[COLOR deepskyblue]Min length: {}[/COLOR]'.format(get_min_duration_label()), 'RunPlugin(' + min_len_url + ')'))
+    min_qual_url = sys.argv[0] + "?mode=utils.setMinQuality"
+    contextMenuItems.append(
+        ('[COLOR deepskyblue]Min quality: {}[/COLOR]'.format(get_min_quality_label()), 'RunPlugin(' + min_qual_url + ')'))
     settings_url = (sys.argv[0]
                     + "?mode=" + str('utils.openSettings'))
     contextMenuItems.append(
@@ -565,6 +629,9 @@ def addDir(name, url, mode, iconimage=None, page=None, channel=None, section=Non
     min_len_url = sys.argv[0] + "?mode=utils.setMinDuration"
     contextMenuItems.append(
         ('[COLOR deepskyblue]Min length: {}[/COLOR]'.format(get_min_duration_label()), 'RunPlugin(' + min_len_url + ')'))
+    min_qual_url = sys.argv[0] + "?mode=utils.setMinQuality"
+    contextMenuItems.append(
+        ('[COLOR deepskyblue]Min quality: {}[/COLOR]'.format(get_min_quality_label()), 'RunPlugin(' + min_qual_url + ')'))
     settings_url = (sys.argv[0]
                     + "?mode=" + str('utils.openSettings'))
     contextMenuItems.append(

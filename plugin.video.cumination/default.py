@@ -63,6 +63,14 @@ def INDEX():
         Folder=False,
         list_avail=False,
     )
+    url_dispatcher.add_dir(
+        '[COLOR deepskyblue]Min video quality:[/COLOR] [COLOR orange]{}[/COLOR]'.format(basics.get_min_quality_label()),
+        '',
+        'utils.setMinQuality',
+        basics.cum_image('cum-filters.png'),
+        Folder=False,
+        list_avail=False,
+    )
     download_path = addon.getSetting('download_path')
     if download_path != '' and xbmcvfs.exists(download_path):
         url_dispatcher.add_dir('[COLOR white]{}[/COLOR]'.format(utils.i18n('dnld_folder')), download_path, 'OpenDownloadFolder',
