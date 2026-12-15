@@ -6,6 +6,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlparse
@@ -30,13 +31,15 @@ DEFAULT_USER_AGENT = (
     "Chrome/124.0.0.0 Safari/537.36"
 )
 
-# Cloudflare / anti-bot challenge markers -- never delete if seen.
+# Cloudflare / anti-bot challenge markers -- treated as dead/unplayable.
 CHALLENGE_MARKERS = (
     "cf-browser-verification",
     "cf_chl_opt",
+    "challenges.cloudflare.com",
     "just a moment...",
     "checking your browser",
     "attention required! | cloudflare",
+    "enable javascript and cookies to continue",
     "ddos-guard",
     "verify you are human",
 )
@@ -88,14 +91,14 @@ def _extract_title(html_text):
 
 
 def analyze_html(html_text, final_url=""):
-    """Inspect an HTTP 200 HTML snippet for unambiguous soft-404 signals.
+    """Inspect an HTTP 200 HTML snippet for dead / blocked / soft-404 signals.
 
-    Returns (status, reason) where status is 'dead', 'uncertain', or 'ok'.
+    Returns (status, reason) where status is 'dead' or 'ok'.
     """
     lower = html_text.lower()
     for marker in CHALLENGE_MARKERS:
         if marker in lower:
-            return "uncertain", "bot_challenge"
+            return "dead", "bot_challenge"
 
     final_path = urlparse(final_url).path.rstrip("/").lower() if final_url else ""
     if final_path in DEAD_REDIRECT_PATHS:
@@ -240,14 +243,35 @@ def check_favorite(
 
     sem = host_semaphores[host]
     fetch_fn = fetcher or fetch_url
-    with sem:
-        try:
-            code, final_url, content_type, body = fetch_fn(url, user_agent, timeout)
-        except Exception as exc:
-            return {"row": row, "status": "uncertain", "reason": "network_error:{}".format(type(exc).__name__)}
+    code = None
+    final_url = url
+    content_type = ""
+    body = ""
+    last_exc = None
 
-    if code in DEAD_STATUS_CODES:
-        return {"row": row, "status": "dead", "reason": "http_{}".format(code)}
+    with sem:
+        for attempt in range(2):
+            if cancel_event is not None and cancel_event.is_set():
+                return {"row": row, "status": "skipped", "reason": "canceled"}
+            try:
+                code, final_url, content_type, body = fetch_fn(url, user_agent, timeout)
+                last_exc = None
+                if code == 429 and attempt == 0:
+                    time.sleep(1.5)
+                    continue
+                break
+            except Exception as exc:
+                last_exc = exc
+                if attempt == 0:
+                    time.sleep(0.5)
+                    continue
+
+    if last_exc is not None:
+        return {"row": row, "status": "dead", "reason": "network_error:{}".format(type(last_exc).__name__)}
+
+    if code == 429:
+        # Keep rate-limited items so scanning a big list from one live site doesn't wipe healthy videos
+        return {"row": row, "status": "uncertain", "reason": "http_429"}
 
     if code == 200:
         if body:
@@ -255,8 +279,8 @@ def check_favorite(
             return {"row": row, "status": status, "reason": reason}
         return {"row": row, "status": "ok", "reason": "http_200"}
 
-    # 403 (Cloudflare/geo), 429 (rate limit), 5xx (temporary outage), etc. -> keep!
-    return {"row": row, "status": "uncertain", "reason": "http_{}".format(code)}
+    # Aggressive cleanup: 403 (Cloudflare/blocked), 404, 410, 451, 5xx, etc. -> remove
+    return {"row": row, "status": "dead", "reason": "http_{}".format(code)}
 
 
 def load_favorites(favoritesdb):
@@ -460,7 +484,7 @@ def format_report_text(report):
         "Healthy: {}".format(report["ok"]),
         "Removed: {}".format(len(report["removed"])),
         "Skipped (webcams / non-HTTP / custom): {}".format(report["skipped"]),
-        "Uncertain / kept (Cloudflare / timeout / server error): {}".format(report["uncertain"]),
+        "Rate-limited / kept (HTTP 429): {}".format(report["uncertain"]),
     ]
     if report["backup_path"]:
         lines.append("")
