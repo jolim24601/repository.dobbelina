@@ -1,3 +1,6 @@
+[B]Version 1.1.248[/B]
+- Search Suggested Terms: After selecting a suggested (or custom) term, you can now choose between searching the current/video's site directly (works for all major sites plus automatic lookup for other Cumination sites) or running Multi-Site Search
+
 [B]Version 1.1.247[/B]
 - Eporner: Added simultaneous multi-category Include (up to 5) & Exclude (up to 10) checklists, expanded Sort to all 7 native options (Newest videos, Best Videos, Weekly Top, Monthly Top, Most viewed, Top rated, Longest), combined all filters simultaneously with Quality & Length across Main, top categories, Categories, and Search, and added a 1-click Clear Filters button
 

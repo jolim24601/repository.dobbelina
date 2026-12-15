@@ -551,8 +551,51 @@ def suggest_terms_for_video(url="", name="", favoritesdb=None, fetcher=None):
     return suggestions[:MAX_SUGGESTIONS]
 
 
+def resolve_site_search_target(site_id):
+    """Resolve (display_name, search_mode, search_base_url) for a Cumination site_id, or None."""
+    sid = (site_id or "").strip().lower()
+    if not sid:
+        return None
+    if sid in SEARCH_SITES_BY_ID:
+        _, display_name, search_mode, search_base_url = SEARCH_SITES_BY_ID[sid]
+        return display_name, search_mode, search_base_url
+
+    # Fallback for any other Cumination site module
+    try:
+        info = next((s for s in site_loader.get_all_site_infos() if s.name.lower() == sid), None)
+        if not info or not getattr(info, "url", ""):
+            return None
+        site_file = os.path.join(basics.rootDir, "resources", "lib", "sites", "{}.py".format(info.name))
+        if not os.path.isfile(site_file):
+            return None
+        with open(site_file, "r", encoding="utf-8", errors="ignore") as fh:
+            src = fh.read()
+        # Look for site.add_dir(..., site.url + '<suffix>', '<SearchMode>', ...)
+        m = re.search(
+            r"add_dir\s*\([^)]*?site\.url\s*\+\s*['\"]([^'\"]+)['\"]\s*,\s*['\"]([^'\"]*search[^'\"]*)['\"]",
+            src,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if m:
+            suffix, smode = m.group(1), m.group(2)
+            full_mode = smode if "." in smode else "{}.{}".format(info.name, smode)
+            return info.get_clean_title(), full_mode, info.url.rstrip("/") + "/" + suffix.lstrip("/")
+        m_abs = re.search(
+            r"add_dir\s*\([^)]*?['\"](https?://[^'\"]+)['\"]\s*,\s*['\"]([^'\"]*search[^'\"]*)['\"]",
+            src,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if m_abs:
+            surl, smode = m_abs.group(1), m_abs.group(2)
+            full_mode = smode if "." in smode else "{}.{}".format(info.name, smode)
+            return info.get_clean_title(), full_mode, surl
+    except Exception:
+        pass
+    return None
+
+
 @url_dispatcher.register()
-def Suggest(url="", name=""):
+def Suggest(url="", name="", channel=""):
     suggestions = suggest_terms_for_video(url=url, name=name, favoritesdb=basics.favoritesdb)
     labels = [label for label, _ in suggestions]
     terms = [term for _, term in suggestions]
@@ -565,14 +608,38 @@ def Suggest(url="", name=""):
 
     term = terms[choice]
     if term is None:
-        term = utils._get_keyboard(heading="Search across sites")
+        term = utils._get_keyboard(heading="Search term")
         if not term or not term.strip():
             return
         term = term.strip()
 
-    search_cmd = "{0}?url=multi&mode=multisearch.Search&keyword={1}".format(
-        basics.addon_sys, quote_plus(term)
-    )
+    site_target = resolve_site_search_target(channel)
+    use_current_site = False
+    if site_target is not None:
+        site_name, search_mode, search_base_url = site_target
+        selected_count = len(get_selected_site_ids())
+        target_choice = utils.dialog.select(
+            'Search "{}" where?'.format(term),
+            [
+                "[COLOR hotpink]Current site: {}[/COLOR]".format(site_name),
+                "[COLOR deepskyblue]Multi-Site Search ({} sites)[/COLOR]".format(selected_count),
+            ],
+        )
+        if target_choice < 0:
+            return
+        use_current_site = target_choice == 0
+
+    if use_current_site:
+        search_cmd = "{0}?url={1}&mode={2}&keyword={3}".format(
+            basics.addon_sys,
+            quote_plus(search_base_url),
+            search_mode,
+            quote_plus(term),
+        )
+    else:
+        search_cmd = "{0}?url=multi&mode=multisearch.Search&keyword={1}".format(
+            basics.addon_sys, quote_plus(term)
+        )
     xbmc.executebuiltin("Container.Update({})".format(search_cmd))
 
 
