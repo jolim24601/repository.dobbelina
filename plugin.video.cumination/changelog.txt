@@ -1,3 +1,6 @@
+[B]Version 1.1.239[/B]
+- Eporner: Added Eporner's four top categories (Newest videos, Best Videos, Top rated, Most viewed) directly in the main menu and in Sort selector, applying them consistently across Main, Categories, and Search (with Length filter support)
+
 [B]Version 1.1.238[/B]
 - Favorites Cleanup: Made broken-link cleanup aggressive — now also removes Cloudflare/anti-bot challenge pages, HTTP 403/5xx/non-200 errors, and dead/unreachable domains (with one automatic retry on transient network errors, keeping only HTTP 429 rate-limited items and always saving a pre-clean safety backup first)
 

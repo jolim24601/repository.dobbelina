@@ -27,7 +27,30 @@ site = AdultSite('eporner', '[COLOR hotpink]Eporner[/COLOR]', 'https://www.eporn
 
 getinput = utils._get_keyboard
 lengthChoices = {'All': '', '0-15 min': 'duration_max=900', '15-30 min': 'duration_min=900&duration_max=1800', '30-60 min': 'duration_min=1800&duration_max=3600', '60+': 'duration_min=3600'}
-sortChoices = {'Most Recent': '', 'Most Viewed': 'SORT-most-viewed/', 'Top Rated': 'SORT-top-rated/'}
+topCategoryChoices = (
+    ('Newest videos', 'cat/all/'),
+    ('Best Videos', 'best-videos/'),
+    ('Top rated', 'top-rated/'),
+    ('Most viewed', 'most-viewed/'),
+)
+topCategoryPaths = dict(topCategoryChoices)
+sortChoices = {
+    'Newest videos': '',
+    'Best Videos': 'SORT-top-weekly/',
+    'Top rated': 'SORT-top-rated/',
+    'Most viewed': 'SORT-most-viewed/',
+}
+searchSortChoices = {
+    'Newest videos': '',
+    'Best Videos': 'top-monthly/',
+    'Top rated': 'top-rated/',
+    'Most viewed': 'most-viewed/',
+}
+_LEGACY_SORT_MAP = {
+    'Most Recent': 'Newest videos',
+    'Top Rated': 'Top rated',
+    'Most Viewed': 'Most viewed',
+}
 
 
 def _get_length():
@@ -36,8 +59,17 @@ def _get_length():
 
 
 def _get_sort():
-    val = utils.addon.getSetting("epsort") or 'Most Recent'
-    return val if val in sortChoices else 'Most Recent'
+    val = utils.addon.getSetting("epsort") or 'Newest videos'
+    val = _LEGACY_SORT_MAP.get(val, val)
+    return val if val in sortChoices else 'Newest videos'
+
+
+def _with_length(url, eplength):
+    q = lengthChoices.get(eplength, '')
+    if not q:
+        return url
+    sep = '&' if '?' in url else '?'
+    return url + sep + q
 
 
 def _fix_ep_url(raw_url):
@@ -67,13 +99,13 @@ def Main():
     eplength = _get_length()
     site.add_dir('[COLOR violet]Sort: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(epsort), '', 'EPSort', '', Folder=False)
     site.add_dir('[COLOR hotpink]Length: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(eplength), '', 'EPLength', '', Folder=False)
+    for label, rel_path in topCategoryChoices:
+        site.add_dir('[COLOR hotpink]{0}[/COLOR]'.format(label), _with_length(site.url + rel_path, eplength), 'List', site.img_cat)
     site.add_dir('[COLOR hotpink]Categories[/COLOR]', site.url + 'cats/', 'Categories', site.img_cat)
     site.add_dir('[COLOR hotpink]Pornstars[/COLOR]', site.url + 'pornstar-list/', 'Pornstars', site.img_star)
     site.add_dir('[COLOR hotpink]Lists[/COLOR]', site.url, 'Lists', site.img_cat)
     site.add_dir('[COLOR hotpink]Search[/COLOR]', site.url + 'search/', 'Search', site.img_search)
-    url = site.url + 'cat/all/' + sortChoices[epsort]
-    if lengthChoices[eplength]:
-        url = url + '?' + lengthChoices[eplength]
+    url = _with_length(site.url + topCategoryPaths[epsort], eplength)
 
     List(url)
 
@@ -119,7 +151,7 @@ def List(url):
 
 @site.register()
 def EPSort():
-    order = {'Most Recent': 1, 'Most Viewed': 2, 'Top Rated': 3}
+    order = {'Newest videos': 1, 'Best Videos': 2, 'Top rated': 3, 'Most viewed': 4}
     choice = utils.selector('Select sort order', order.keys(), sort_by=lambda x: order[x])
     if choice:
         utils.addon.setSetting('epsort', choice)
@@ -279,7 +311,14 @@ def Search(url, keyword=None):
         site.search_dir(url, 'Search')
     else:
         title = keyword.replace(' ', '+')
-        searchUrl = searchUrl + title
+        searchUrl = searchUrl.rstrip('/') + '/' + title + '/'
+        epsort = _get_sort()
+        sort_suffix = searchSortChoices.get(epsort, '')
+        if sort_suffix:
+            searchUrl = searchUrl + sort_suffix
+        from resources.lib import basics
+        if not basics.is_capturing():
+            searchUrl = _with_length(searchUrl, _get_length())
         List(searchUrl)
 
 
