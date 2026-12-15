@@ -1,3 +1,6 @@
+[B]Version 1.1.247[/B]
+- Eporner: Added simultaneous multi-category Include (up to 5) & Exclude (up to 10) checklists, expanded Sort to all 7 native options (Newest videos, Best Videos, Weekly Top, Monthly Top, Most viewed, Top rated, Longest), combined all filters simultaneously with Quality & Length across Main, top categories, Categories, and Search, and added a 1-click Clear Filters button
+
 [B]Version 1.1.246[/B]
 - Favorites: Made Random sort use a persisted per-URL seeded shuffle so returning from a video, paginating, or removing an item keeps your exact random order intact; re-selecting "random" in Sort by generates a fresh shuffle
 

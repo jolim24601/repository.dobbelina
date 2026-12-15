@@ -29,24 +29,48 @@ getinput = utils._get_keyboard
 lengthChoices = {'All': '', '0-15 min': 'duration_max=900', '15-30 min': 'duration_min=900&duration_max=1800', '30-60 min': 'duration_min=1800&duration_max=3600', '60+': 'duration_min=3600'}
 qualityChoices = {'All': '', '720p+': 'quality=720', '1080p+': 'quality=1080', '4K': 'quality=2160'}
 _QUALITY_HEIGHTS = {'All': 0, '720p+': 720, '1080p+': 1080, '4K': 2160}
+MAX_INCLUDE_CATS = 5
+MAX_EXCLUDE_CATS = 10
+_CAT_CACHE = None
+
 topCategoryChoices = (
-    ('Newest videos', 'cat/all/'),
-    ('Best Videos', 'best-videos/'),
-    ('Top rated', 'top-rated/'),
-    ('Most viewed', 'most-viewed/'),
+    'Newest videos',
+    'Best Videos',
+    'Top rated',
+    'Most viewed',
 )
-topCategoryPaths = dict(topCategoryChoices)
+_TOP_LEVEL_PATHS = {
+    'Best Videos': 'best-videos/',
+    'Top rated': 'top-rated/',
+    'Most viewed': 'most-viewed/',
+    'Longest': 'longest/',
+}
 sortChoices = {
     'Newest videos': '',
     'Best Videos': 'SORT-top-weekly/',
-    'Top rated': 'SORT-top-rated/',
+    'Weekly Top': 'SORT-top-weekly/',
+    'Monthly Top': 'SORT-top-monthly/',
     'Most viewed': 'SORT-most-viewed/',
+    'Top rated': 'SORT-top-rated/',
+    'Longest': 'SORT-longest/',
+}
+_SORT_ORDER = {
+    'Newest videos': 1,
+    'Best Videos': 2,
+    'Weekly Top': 3,
+    'Monthly Top': 4,
+    'Most viewed': 5,
+    'Top rated': 6,
+    'Longest': 7,
 }
 searchSortChoices = {
     'Newest videos': '',
     'Best Videos': 'top-monthly/',
-    'Top rated': 'top-rated/',
+    'Weekly Top': 'top-monthly/',
+    'Monthly Top': 'top-monthly/',
     'Most viewed': 'most-viewed/',
+    'Top rated': 'top-rated/',
+    'Longest': 'longest/',
 }
 _LEGACY_SORT_MAP = {
     'Most Recent': 'Newest videos',
@@ -71,6 +95,39 @@ def _get_sort():
     return val if val in sortChoices else 'Newest videos'
 
 
+def _get_cat_list(setting_key, limit):
+    raw = (utils.addon.getSetting(setting_key) or '').strip()
+    if not raw:
+        return []
+    seen = set()
+    out = []
+    for part in raw.split(','):
+        slug = part.strip().lower()
+        if slug and slug != 'all' and slug not in seen:
+            seen.add(slug)
+            out.append(slug)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def _get_include_cats():
+    return _get_cat_list('epinclude', MAX_INCLUDE_CATS)
+
+
+def _get_exclude_cats():
+    return _get_cat_list('epexclude', MAX_EXCLUDE_CATS)
+
+
+def _format_cat_summary(slugs):
+    if not slugs:
+        return 'None'
+    pretty = [s.replace('-', ' ').title() for s in slugs]
+    if len(pretty) <= 2:
+        return ', '.join(pretty)
+    return '{0}, {1} (+{2})'.format(pretty[0], pretty[1], len(pretty) - 2)
+
+
 def _quality_param_for_height(min_height):
     if min_height >= 2160:
         return 'quality=2160'
@@ -81,7 +138,7 @@ def _quality_param_for_height(min_height):
     return ''
 
 
-def _with_filters(url, eplength='All', epquality='All', include_global_quality=True):
+def _with_filters(url, eplength='All', epquality='All', include_global_quality=True, include_cats=None, exclude_cats=None):
     params = []
     q_height = _QUALITY_HEIGHTS.get(epquality, 0)
     if include_global_quality:
@@ -93,10 +150,71 @@ def _with_filters(url, eplength='All', epquality='All', include_global_quality=T
     l_param = lengthChoices.get(eplength, '')
     if l_param:
         params.append(l_param)
+    if include_cats:
+        params.append('include=' + ','.join(include_cats))
+    if exclude_cats:
+        params.append('exclude=' + ','.join(exclude_cats))
     if not params:
         return url
     sep = '&' if '?' in url else '?'
     return url + sep + '&'.join(params)
+
+
+def _build_filtered_url(sort_name, include_cats=None, exclude_cats=None, eplength='All', epquality='All', include_global_quality=True):
+    inc = list(include_cats or [])[:MAX_INCLUDE_CATS]
+    inc_set = set(inc)
+    exc = [c for c in (exclude_cats or []) if c not in inc_set][:MAX_EXCLUDE_CATS]
+
+    if sort_name == 'Best Videos':
+        base = site.url + 'best-videos/'
+        return _with_filters(base, eplength, epquality, include_global_quality, include_cats=inc, exclude_cats=exc)
+
+    if not inc and sort_name in _TOP_LEVEL_PATHS:
+        base = site.url + _TOP_LEVEL_PATHS[sort_name]
+        return _with_filters(base, eplength, epquality, include_global_quality, exclude_cats=exc)
+
+    if inc:
+        base = site.url + 'cat/' + '/'.join(inc) + '/' + sortChoices.get(sort_name, '')
+    else:
+        base = site.url + 'cat/all/' + sortChoices.get(sort_name, '')
+    return _with_filters(base, eplength, epquality, include_global_quality, exclude_cats=exc)
+
+
+def _fetch_categories():
+    global _CAT_CACHE
+    if _CAT_CACHE:
+        return _CAT_CACHE
+    url = site.url + 'cats/'
+    cathtml = ''
+    try:
+        cathtml = utils.getHtml(url, site.url)
+    except Exception:
+        cathtml = ''
+    if not cathtml or 'ctbinner' not in cathtml:
+        try:
+            fresh = utils._getHtml(url, site.url)
+            if fresh:
+                cathtml = fresh
+        except Exception:
+            pass
+    if not cathtml:
+        return []
+    match = re.compile('class="ctbinner"[^=]+href="([^"]+)" title="([^"]+)"', re.DOTALL | re.IGNORECASE).findall(cathtml)
+    cats = []
+    seen = set()
+    for href, title in match:
+        m = re.search(r'/cat/([^/]+)/?', href, re.IGNORECASE)
+        if not m:
+            continue
+        slug = m.group(1).strip().lower()
+        if not slug or slug == 'all' or slug in seen:
+            continue
+        seen.add(slug)
+        cats.append((slug, utils.cleantext(title).strip()))
+    cats.sort(key=lambda x: x[1].lower())
+    if cats:
+        _CAT_CACHE = cats
+    return cats
 
 
 def _fix_ep_url(raw_url):
@@ -125,16 +243,22 @@ def Main():
     epsort = _get_sort()
     eplength = _get_length()
     epquality = _get_quality()
+    inc_cats = _get_include_cats()
+    exc_cats = _get_exclude_cats()
     site.add_dir('[COLOR violet]Sort: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(epsort), '', 'EPSort', '', Folder=False)
+    site.add_dir('[COLOR hotpink]Include Categories: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(_format_cat_summary(inc_cats)), '', 'EPIncludeCats', '', Folder=False)
+    site.add_dir('[COLOR hotpink]Exclude Categories: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(_format_cat_summary(exc_cats)), '', 'EPExcludeCats', '', Folder=False)
     site.add_dir('[COLOR hotpink]Quality: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(epquality), '', 'EPQuality', '', Folder=False)
     site.add_dir('[COLOR hotpink]Length: [/COLOR] [COLOR orange]{0}[/COLOR]'.format(eplength), '', 'EPLength', '', Folder=False)
-    for label, rel_path in topCategoryChoices:
-        site.add_dir('[COLOR hotpink]{0}[/COLOR]'.format(label), _with_filters(site.url + rel_path, eplength, epquality), 'List', site.img_cat)
+    if inc_cats or exc_cats or epquality != 'All' or eplength != 'All':
+        site.add_dir('[COLOR red]Clear Filters[/COLOR]', '', 'EPClearFilters', '', Folder=False)
+    for label in topCategoryChoices:
+        site.add_dir('[COLOR hotpink]{0}[/COLOR]'.format(label), _build_filtered_url(label, inc_cats, exc_cats, eplength, epquality), 'List', site.img_cat)
     site.add_dir('[COLOR hotpink]Categories[/COLOR]', site.url + 'cats/', 'Categories', site.img_cat)
     site.add_dir('[COLOR hotpink]Pornstars[/COLOR]', site.url + 'pornstar-list/', 'Pornstars', site.img_star)
     site.add_dir('[COLOR hotpink]Lists[/COLOR]', site.url, 'Lists', site.img_cat)
     site.add_dir('[COLOR hotpink]Search[/COLOR]', site.url + 'search/', 'Search', site.img_search)
-    url = _with_filters(site.url + topCategoryPaths[epsort], eplength, epquality)
+    url = _build_filtered_url(epsort, inc_cats, exc_cats, eplength, epquality)
 
     List(url)
 
@@ -180,11 +304,60 @@ def List(url):
 
 @site.register()
 def EPSort():
-    order = {'Newest videos': 1, 'Best Videos': 2, 'Top rated': 3, 'Most viewed': 4}
-    choice = utils.selector('Select sort order', order.keys(), sort_by=lambda x: order[x])
+    choice = utils.selector('Select sort order', _SORT_ORDER.keys(), sort_by=lambda x: _SORT_ORDER[x])
     if choice:
         utils.addon.setSetting('epsort', choice)
         xbmc.executebuiltin('Container.Refresh')
+
+
+@site.register()
+def EPIncludeCats():
+    cats = _fetch_categories()
+    if not cats:
+        utils.notify('Eporner', 'Could not load categories')
+        return
+    current = set(_get_include_cats())
+    labels = [name for _, name in cats]
+    preselect = [i for i, (slug, _) in enumerate(cats) if slug in current]
+    chosen = utils.dialog.multiselect('Include Categories (max {})'.format(MAX_INCLUDE_CATS), labels, preselect=preselect)
+    if chosen is None:
+        return
+    selected_slugs = [cats[i][0] for i in chosen]
+    if len(selected_slugs) > MAX_INCLUDE_CATS:
+        selected_slugs = selected_slugs[:MAX_INCLUDE_CATS]
+        utils.notify('Eporner', 'Using first {} included categories'.format(MAX_INCLUDE_CATS))
+    utils.addon.setSetting('epinclude', ','.join(selected_slugs))
+    xbmc.executebuiltin('Container.Refresh')
+
+
+@site.register()
+def EPExcludeCats():
+    cats = _fetch_categories()
+    if not cats:
+        utils.notify('Eporner', 'Could not load categories')
+        return
+    current = set(_get_exclude_cats())
+    labels = [name for _, name in cats]
+    preselect = [i for i, (slug, _) in enumerate(cats) if slug in current]
+    chosen = utils.dialog.multiselect('Exclude Categories (max {})'.format(MAX_EXCLUDE_CATS), labels, preselect=preselect)
+    if chosen is None:
+        return
+    selected_slugs = [cats[i][0] for i in chosen]
+    if len(selected_slugs) > MAX_EXCLUDE_CATS:
+        selected_slugs = selected_slugs[:MAX_EXCLUDE_CATS]
+        utils.notify('Eporner', 'Using first {} excluded categories'.format(MAX_EXCLUDE_CATS))
+    utils.addon.setSetting('epexclude', ','.join(selected_slugs))
+    xbmc.executebuiltin('Container.Refresh')
+
+
+@site.register()
+def EPClearFilters():
+    utils.addon.setSetting('epinclude', '')
+    utils.addon.setSetting('epexclude', '')
+    utils.addon.setSetting('epquality', 'All')
+    utils.addon.setSetting('eplength', 'All')
+    utils.notify('Eporner', 'Filters cleared')
+    xbmc.executebuiltin('Container.Refresh')
 
 
 @site.register()
@@ -247,6 +420,7 @@ def Categories(url):
     epsort = _get_sort()
     eplength = _get_length()
     epquality = _get_quality()
+    exc_cats = _get_exclude_cats()
     cathtml = ''
     try:
         cathtml = utils.getHtml(url, site.url)
@@ -267,7 +441,7 @@ def Categories(url):
         catpage = _fix_ep_url(catpage)
         if sortChoices[epsort]:
             catpage = catpage.rstrip('/') + '/' + sortChoices[epsort]
-        catpage = _with_filters(catpage, eplength, epquality)
+        catpage = _with_filters(catpage, eplength, epquality, exclude_cats=exc_cats)
 
         site.add_dir(name, catpage, 'List', '')
     utils.eod()
@@ -358,7 +532,14 @@ def Search(url, keyword=None):
         if basics.is_capturing():
             searchUrl = _with_filters(searchUrl, eplength='All', epquality='All', include_global_quality=True)
         else:
-            searchUrl = _with_filters(searchUrl, _get_length(), _get_quality(), include_global_quality=True)
+            searchUrl = _with_filters(
+                searchUrl,
+                _get_length(),
+                _get_quality(),
+                include_global_quality=True,
+                include_cats=_get_include_cats(),
+                exclude_cats=_get_exclude_cats(),
+            )
         List(searchUrl)
 
 
